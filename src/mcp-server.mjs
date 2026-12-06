@@ -1,0 +1,293 @@
+// @ts-check
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import path from 'node:path';
+import { applyWaiversAndSummarize, isGatePassing } from './lib/tiers.mjs';
+import { loadAndAuditWaivers } from './lib/waivers.mjs';
+import { assessExpectations, checkLoopSeamAsync, classifyMediaFindings, scanVideoFullAsync } from './lib/media-scan.mjs';
+import { runRhythmProbeAsync } from './lib/rhythm-probe.mjs';
+import { verifyFactsAgainstFiles } from './lib/facts-probe.mjs';
+import { getBlindReviewStatus, prepareBlindReview, verifyBlindReview } from './lib/blind-review.mjs';
+
+const PKG_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+export const PROTOCOL_VERSION = '2024-11-05';
+export const SERVER_INFO = { name: 'video-qa-mcp', version: PKG_VERSION };
+
+export const TOOLS = [
+  {
+    name: 'qa_video',
+    description: 'Run deterministic FFmpeg video QA: decode, black/freeze, event density, 1/3 motion concurrency, uniform drift, loudness, and expectation checks (omitted specs report NOT_CHECKED).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['video_path'],
+      properties: {
+        video_path: { type: 'string' },
+        expect_size: { type: 'string', description: 'WxH e.g. 1920x1080' },
+        expect_fps: { type: 'number', minimum: 1 },
+        expect_duration: { type: 'number', minimum: 0.1 },
+        expect_audio: { type: 'string', enum: ['required', 'none'] },
+        check_loop: { type: 'boolean', default: false },
+        max_static_sec: { type: 'number', minimum: 0.5, default: 3.5 },
+        max_area_share: { type: 'number', minimum: 0.05, maximum: 1, default: 0.33 },
+        min_motion_cv: { type: 'number', minimum: 0, default: 0.3 },
+        waivers_path: { type: 'string' },
+        strict: { type: 'boolean', default: false },
+      },
+    },
+  },
+  {
+    name: 'qa_rhythm',
+    description: 'Check cut-to-beat alignment using bass-onset beat grid reconstruction with least-squares refinement. Auto-detects hard cuts when cuts are omitted.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['media_path'],
+      properties: {
+        media_path: { type: 'string' },
+        cuts: { type: 'array', items: { type: 'number', minimum: 0 } },
+        bpm: { type: 'number', minimum: 20, maximum: 300 },
+        tolerance_ms: { type: 'number', minimum: 1, default: 35 },
+        waivers_path: { type: 'string' },
+        strict: { type: 'boolean', default: false },
+      },
+    },
+  },
+  {
+    name: 'qa_facts',
+    description: 'Verify numeric claims in SRT/VTT subtitles, transcripts, or markdown against FACTS.md. Source code (.tsx/.js) is listed as unchecked_files.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['facts_path', 'target_paths'],
+      properties: {
+        facts_path: { type: 'string' },
+        target_paths: { type: 'array', minItems: 1, items: { type: 'string' } },
+        waivers_path: { type: 'string' },
+        strict: { type: 'boolean', default: true },
+      },
+    },
+  },
+  {
+    name: 'review_blind',
+    description: 'Two-stage blind review: prepare (extracts anonymous opening strip + contact sheet + SHA-256), verify (checks hash, seals blind.json & 4 narrative checks), or status.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['prepare', 'verify', 'status'] },
+        video_path: { type: 'string' },
+        audience: { type: 'string' },
+        mode: { type: 'string', enum: ['auto', 'pack', 'external'], default: 'auto' },
+        reviewer: { type: 'string' },
+        work_dir: { type: 'string' },
+        requestId: { type: 'string' },
+        blind_report: { type: 'object' },
+        script_or_brief_path: { type: 'string' },
+        facts_path: { type: 'string' },
+        checks: { type: 'object' },
+      },
+    },
+  },
+];
+
+function collectWaiverContext(waiversPath, fallbackDir, targetPaths) {
+  const waiverPath = waiversPath ? path.resolve(waiversPath) : path.join(fallbackDir, '.video-qa', 'waivers.json');
+  const waiverState = loadAndAuditWaivers(waiverPath, targetPaths);
+  const waiverFindings = [];
+  if (waiverState.parseError) {
+    waiverFindings.push({ code: 'waiver.invalid', at: null, message: waiverState.parseError });
+  }
+  for (const inv of waiverState.audit.invalid) {
+    waiverFindings.push({
+      code: inv.structuralInvalid ? 'waiver.invalid' : 'waiver.reused_reason',
+      at: null,
+      message: `Waiver[${inv.index}] (${inv.judge}): ${inv.errors.join('; ')}`,
+    });
+  }
+  for (const hs of waiverState.audit.houseStyle) {
+    waiverFindings.push({
+      code: 'waiver.house_style',
+      at: null,
+      message: `Judge "${hs.judge}" waived ${hs.count} times; document as house style`,
+    });
+  }
+  return { waiverState, waiverFindings };
+}
+
+export async function runQaVideo(args) {
+  const videoPath = path.resolve(args.video_path);
+  const { scan, info, motion } = await scanVideoFullAsync(videoPath, {
+    motionOpts: {
+      maxStaticSec: args.max_static_sec ?? 3.5,
+      maxAreaShare: args.max_area_share ?? 0.33,
+      minMotionCv: args.min_motion_cv ?? 0.30,
+    },
+  });
+  const mediaFindings = classifyMediaFindings(scan, { maxFreeze: args.max_static_sec ?? 3.5 });
+  const exp = assessExpectations(scan, {
+    size: args.expect_size,
+    fps: args.expect_fps,
+    duration: args.expect_duration,
+    audio: args.expect_audio,
+  });
+
+  let loop = null;
+  const loopFindings = [];
+  if (args.check_loop) {
+    loop = await checkLoopSeamAsync(videoPath, 2.0, info);
+    if (loop.checked && !loop.seamless) {
+      loopFindings.push({ code: 'loop.seam_gap', at: 0, message: loop.message });
+    }
+  }
+
+  const { waiverState, waiverFindings } = collectWaiverContext(args.waivers_path, path.dirname(videoPath), [videoPath]);
+
+  const allFindings = [
+    ...mediaFindings,
+    ...exp.findings,
+    ...(motion.findings ?? []),
+    ...loopFindings,
+    ...waiverFindings,
+  ];
+  const { findings, tiers } = applyWaiversAndSummarize(allFindings, waiverState.audit.activeJudges);
+  const strict = Boolean(args.strict);
+  const ok = isGatePassing(tiers, strict);
+
+  return {
+    ok,
+    strict,
+    file: videoPath,
+    info: {
+      width: scan.width,
+      height: scan.height,
+      fps: scan.fps ? Number(scan.fps.toFixed(2)) : 0,
+      duration: Number(scan.duration.toFixed(3)),
+      hasAudio: scan.hasAudio,
+      audioDb: scan.audio,
+      loudness: scan.loudness ? { i: scan.loudness.i, tp: scan.loudness.tp, lra: scan.loudness.lra } : null,
+    },
+    specs: exp.specs,
+    motion: motion.metrics,
+    loop,
+    tiers,
+    findings,
+  };
+}
+
+export async function dispatchToolCall(name, args = {}) {
+  switch (name) {
+    case 'qa_video':
+      return await runQaVideo(args);
+    case 'qa_rhythm': {
+      const mediaPath = path.resolve(args.media_path);
+      const res = await runRhythmProbeAsync(mediaPath, {
+        cuts: args.cuts,
+        bpm: args.bpm,
+        toleranceMs: args.tolerance_ms ?? 35,
+      });
+      const { waiverState, waiverFindings } = collectWaiverContext(args.waivers_path, path.dirname(mediaPath), [mediaPath]);
+      const { findings, tiers } = applyWaiversAndSummarize(
+        [...(res.findings ?? []), ...waiverFindings],
+        waiverState.audit.activeJudges,
+      );
+      const strict = Boolean(args.strict);
+      if (res.status !== 'OK') {
+        return { ok: !strict && tiers.floor.active === 0, strict, ...res, tiers, findings };
+      }
+      return { ok: isGatePassing(tiers, strict), strict, ...res, tiers, findings };
+    }
+    case 'qa_facts': {
+      const factsPath = path.resolve(args.facts_path);
+      const targetPaths = (args.target_paths || []).map((p) => path.resolve(p));
+      const res = verifyFactsAgainstFiles(factsPath, targetPaths);
+      const { waiverState, waiverFindings } = collectWaiverContext(args.waivers_path, path.dirname(factsPath), targetPaths);
+      const { findings, tiers } = applyWaiversAndSummarize(
+        [...(res.findings ?? []), ...waiverFindings],
+        waiverState.audit.activeJudges,
+      );
+      const strict = args.strict ?? true;
+      return { ok: isGatePassing(tiers, Boolean(strict)), strict: Boolean(strict), ...res, tiers, findings };
+    }
+    case 'review_blind': {
+      if (args.action === 'prepare') return prepareBlindReview(args);
+      if (args.action === 'verify') return verifyBlindReview(args);
+      if (args.action === 'status') return getBlindReviewStatus(args);
+      throw new Error(`Unknown review_blind action: ${args.action}`);
+    }
+    default:
+      throw new Error(`Unknown tool: ${name}`);
+  }
+}
+
+export function startMcpServer() {
+  const send = (obj) => {
+    process.stdout.write(JSON.stringify(obj) + '\n');
+  };
+
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let queue = Promise.resolve();
+
+  const handleLine = async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let req;
+    try {
+      req = JSON.parse(trimmed);
+    } catch {
+      send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+      return;
+    }
+
+    if (req.id === undefined || req.id === null) {
+      return; // JSON-RPC notification
+    }
+
+    try {
+      if (req.method === 'initialize') {
+        send({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: { tools: {} },
+            serverInfo: SERVER_INFO,
+          },
+        });
+      } else if (req.method === 'ping') {
+        send({ jsonrpc: '2.0', id: req.id, result: {} });
+      } else if (req.method === 'tools/list') {
+        send({ jsonrpc: '2.0', id: req.id, result: { tools: TOOLS } });
+      } else if (req.method === 'tools/call') {
+        const { name, arguments: args } = req.params ?? {};
+        const data = await dispatchToolCall(name, args ?? {});
+        send({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: { content: [{ type: 'text', text: JSON.stringify(data) }] },
+        });
+      } else {
+        send({ jsonrpc: '2.0', id: req.id, error: { code: -32601, message: `Method not found: ${req.method}` } });
+      }
+    } catch (err) {
+      if (req.method === 'tools/call') {
+        send({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err.message }) }],
+          },
+        });
+      } else {
+        send({ jsonrpc: '2.0', id: req.id, error: { code: -32603, message: err.message } });
+      }
+    }
+  };
+
+  rl.on('line', (line) => {
+    queue = queue.then(() => handleLine(line));
+  });
+}

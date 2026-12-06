@@ -1,0 +1,15 @@
+node_modules/
+.video-qa/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.jpg
+*.png
+!examples/
+npm-debug.log*
+*.tgz
+.DS_Store
+Thumbs.db

@@ -1,0 +1,106 @@
+// @ts-check
+/**
+ * Three-tier verdict model:
+ *   - floor:  non-negotiable correctness/honesty gate (cannot be waived)
+ *   - reflex: default quality gate (warns by default, fails under --strict, waivable with evidence)
+ *   - finish: craft/polish telemetry (never fails, even under --strict)
+ */
+
+export const TIERS = {
+  floor: 'Must pass (correctness/honesty, never waivable)',
+  reflex: 'Default quality gate (waivable with evidence; fails under --strict)',
+  finish: 'Polish telemetry (informational only)',
+};
+
+export const TIER_ORDER = ['floor', 'reflex', 'finish'];
+
+/**
+ * Canonical finding code registry.
+ * @type {Record<string, { tier: 'floor'|'reflex'|'finish', summary: string }>}
+ */
+export const FINDING_CODES = {
+  // Floor
+  'decode.corrupt': { tier: 'floor', summary: 'Corrupt stream or ffmpeg decode failure' },
+  'media.no_video': { tier: 'floor', summary: 'Input file contains no video stream' },
+  'spec.size_mismatch': { tier: 'floor', summary: 'Actual video dimensions differ from expected size' },
+  'spec.fps_mismatch': { tier: 'floor', summary: 'Actual frame rate differs from expected fps' },
+  'spec.duration_mismatch': { tier: 'floor', summary: 'Actual duration differs from expected duration' },
+  'spec.audio_mismatch': { tier: 'floor', summary: 'Audio stream presence differs from expected audio spec' },
+  'spec.invalid_expectation': { tier: 'floor', summary: 'Invalid expectation parameter format' },
+  'waiver.invalid': { tier: 'floor', summary: 'Waiver entry is malformed or cites an unknown judge' },
+
+  // Reflex
+  'black.mid_film': { tier: 'reflex', summary: 'Mid-video black flash or blank segment detected' },
+  'freeze.long_hold': { tier: 'reflex', summary: 'Frozen frame span exceeds max threshold' },
+  'audio.silent': { tier: 'reflex', summary: 'Audio track peak is effectively silent (<= -60 dB)' },
+  'density.static_span': { tier: 'reflex', summary: 'Continuous near-static span exceeds threshold (PPT hold)' },
+  'density.sparse_windows': { tier: 'reflex', summary: 'Too many low-motion 2s windows relative to video mean' },
+  'motion.crowded_area': { tier: 'reflex', summary: 'Median changed screen area exceeds 1/3 rule' },
+  'motion.uniform_drift': { tier: 'reflex', summary: 'Frame-diff CV too low (uniform drift without punctuation)' },
+  'rhythm.off_beat': { tier: 'reflex', summary: 'Cuts drift outside beat tolerance' },
+  'facts.unverified_number': { tier: 'reflex', summary: 'Numeric claim not found in facts file' },
+  'waiver.reused_reason': { tier: 'reflex', summary: 'Boilerplate waiver reason reused verbatim' },
+
+  // Finish
+  'black.fade_in': { tier: 'finish', summary: 'Opening fade-in black interval' },
+  'black.fade_out': { tier: 'finish', summary: 'Closing fade-out black interval' },
+  'audio.loudness_offset': { tier: 'finish', summary: 'Integrated loudness deviates from -14 LUFS target' },
+  'audio.true_peak_high': { tier: 'finish', summary: 'True peak exceeds -1.0 dBTP ceiling' },
+  'audio.lra_wide': { tier: 'finish', summary: 'Loudness range (LRA) exceeds target' },
+  'audio.hot_peak': { tier: 'finish', summary: 'Audio peak near 0 dBFS clipping ceiling' },
+  'motion.crowded_blocks': { tier: 'finish', summary: 'Median simultaneous moving clusters exceeds threshold' },
+  'loop.seam_gap': { tier: 'finish', summary: 'Loop seam first/last frame difference exceeds threshold' },
+  'waiver.house_style': { tier: 'finish', summary: 'Same judge waived >= 3 times (promote to house style)' },
+};
+
+/**
+ * Look up tier for a finding code (unknown defaults to reflex to prevent silent Floor inflation).
+ * @param {string} code
+ * @returns {'floor'|'reflex'|'finish'}
+ */
+export function tierOf(code) {
+  return FINDING_CODES[code]?.tier ?? 'reflex';
+}
+
+/**
+ * Apply active waivers to findings (Floor findings can never be waived).
+ * @param {Array<{ code: string, tier?: 'floor'|'reflex'|'finish', message: string, at?: number|null, detail?: any }>} findings
+ * @param {Set<string>} activeWaivedJudges
+ */
+export function applyWaiversAndSummarize(findings, activeWaivedJudges = new Set()) {
+  const normalized = findings.map((f) => {
+    const tier = f.tier || tierOf(f.code);
+    const waived = tier === 'reflex' && activeWaivedJudges.has(f.code);
+    return { ...f, tier, waived };
+  });
+
+  const tiers = {
+    floor: { active: 0, waived: 0, codes: [] },
+    reflex: { active: 0, waived: 0, codes: [] },
+    finish: { active: 0, waived: 0, codes: [] },
+  };
+
+  for (const item of normalized) {
+    const bucket = tiers[item.tier];
+    if (item.waived) {
+      bucket.waived++;
+    } else {
+      bucket.active++;
+      if (!bucket.codes.includes(item.code)) bucket.codes.push(item.code);
+    }
+  }
+
+  return { findings: normalized, tiers };
+}
+
+/**
+ * Compute final pass/fail status from tiered counts and strictness.
+ * @param {{ floor: { active: number }, reflex: { active: number } }} tiers
+ * @param {boolean} strict
+ * @returns {boolean}
+ */
+export function isGatePassing(tiers, strict = false) {
+  if (tiers.floor.active > 0) return false;
+  if (strict && tiers.reflex.active > 0) return false;
+  return true;
+}

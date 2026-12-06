@@ -1,0 +1,53 @@
+{
+  "name": "@suan-11/video-qa-mcp",
+  "version": "0.1.1",
+  "description": "Engine-agnostic video QA, beat alignment, fact-table verification, and two-stage blind review MCP server & CLI.",
+  "type": "module",
+  "license": "MIT",
+  "author": "suan-11",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/suan-11/video-qa-mcp.git"
+  },
+  "homepage": "https://github.com/suan-11/video-qa-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/suan-11/video-qa-mcp/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "video-qa-mcp": "./bin/video-qa-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/run-all.mjs",
+    "typecheck": "tsc -p jsconfig.json --noEmit",
+    "demo": "node examples/demo-before-after/generate-demo.mjs",
+    "check": "npm run typecheck && npm test",
+    "prepublishOnly": "npm run check"
+  },
+  "keywords": [
+    "mcp",
+    "video-qa",
+    "remotion",
+    "ffmpeg",
+    "blind-review",
+    "beat-alignment",
+    "anti-slop"
+  ],
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0"
+  }
+}

@@ -1,0 +1,233 @@
+// @ts-check
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ffmpegArgv, runSync } from '../src/lib/proc.mjs';
+import { TOOLS } from '../src/mcp-server.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(ROOT, 'bin', 'video-qa-mcp.mjs');
+
+function makeSyntheticVideos(dir) {
+  const ff = ffmpegArgv();
+  const badVideo = path.join(dir, 'bad-slop.mp4');
+  // 6s video: 2s color + 2s mid-film black + 2s static color, silent audio -> triggers black.mid_film, density.static_span, audio.silent
+  const r1 = runSync([
+    ...ff, '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=24:d=1.5',
+    '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=24:d=1.0',
+    '-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=24:d=4.5',
+    '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono:d=7.0',
+    '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]',
+    '-map', '[v]', '-map', '3:a',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', badVideo,
+  ]);
+  assert.equal(r1.status, 0, `Failed to synthesize badVideo: ${r1.stderr}`);
+
+    const goodVideo = path.join(dir, 'good-beat.mp4');
+  // 4s video with punctuated 0.5s scene cuts (high CV, no static span >=3.5s, 120 BPM audio pulse)
+  const r2 = runSync([
+    ...ff, '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=orange:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=green:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=yellow:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=cyan:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=magenta:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=white:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'color=c=purple:s=320x180:r=24:d=0.5',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=4.0',
+    '-filter_complex', '[0:v][1:v][2:v][3:v][4:v][5:v][6:v][7:v]concat=n=8:v=1:a=0[v];[8:a]volume=\'if(lt(mod(t,0.5),0.08),0.8,0.05)\':eval=frame[a]',
+    '-map', '[v]', '-map', '[a]',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', goodVideo,
+  ]);
+  assert.equal(r2.status, 0, `Failed to synthesize goodVideo: ${r2.stderr}`);
+
+  const beat125Video = path.join(dir, 'beat-125bpm.mp4');
+  // 125 BPM (beat period 0.48s): 25fps cuts every 0.48s = 12 frames exact (non-multiple of 4fps 0.25s grid)
+  const r3 = runSync([
+    ...ff, '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=orange:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=green:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=yellow:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=cyan:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=magenta:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=white:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'color=c=purple:s=320x180:r=25:d=0.48',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=3.84',
+    '-filter_complex', '[0:v][1:v][2:v][3:v][4:v][5:v][6:v][7:v]concat=n=8:v=1:a=0[v];[8:a]volume=\'if(lt(mod(t,0.48),0.08),0.8,0.05)\':eval=frame[a]',
+    '-map', '[v]', '-map', '[a]',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', beat125Video,
+  ]);
+  assert.equal(r3.status, 0, `Failed to synthesize beat125Video: ${r3.stderr}`);
+
+  return { badVideo, goodVideo, beat125Video };
+}
+
+async function runStdioMcpSession(requests) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [BIN], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (c) => { stdout += c; });
+    child.stderr.setEncoding('utf8').on('data', (c) => { stderr += c; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      const lines = stdout.trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+      resolve({ code, lines, stderr });
+    });
+    for (const req of requests) {
+      child.stdin.write(JSON.stringify(req) + '\n');
+    }
+    child.stdin.end();
+  });
+}
+
+export async function run() {
+  // 1. Schema token budget check (< 1500 tokens)
+  const approxTokens = Math.ceil(JSON.stringify(TOOLS).length / 4);
+  assert.ok(approxTokens < 1500, `Tool schema too large: ~${approxTokens} tokens`);
+
+  const tmp = mkdtempSync(path.join(tmpdir(), 'vqa-e2e-'));
+  try {
+    const { badVideo, goodVideo, beat125Video } = makeSyntheticVideos(tmp);
+    const factsPath = path.join(tmp, 'FACTS.md');
+    const srtPath = path.join(tmp, 'sub.srt');
+    writeFileSync(factsPath, 'Speedup is 3.2x across 60fps renders.\n', 'utf8');
+    writeFileSync(srtPath, '1\n00:00:00,000 --> 00:00:02,000\nWe measured 3.2x speedup at 60fps.\n', 'utf8');
+
+    // 2. CLI check --strict on badVideo must exit 1
+    const cliBad = runSync([process.execPath, BIN, 'check', badVideo, '--strict', '--json']);
+    assert.equal(cliBad.status, 1, 'bad-slop.mp4 under --strict must exit 1');
+    const badJson = JSON.parse(cliBad.stdout);
+    assert.ok(badJson.findings.some((f) => f.code === 'black.mid_film'));
+    assert.ok(badJson.findings.some((f) => f.code === 'density.static_span'));
+    assert.ok(badJson.findings.some((f) => f.code === 'audio.silent'));
+
+    // 3. CLI check on goodVideo with matching expectations must exit 0 (including boolean flag before positional & --flag=val)
+    const cliGood = runSync([
+      process.execPath, BIN, 'check', '--strict', '--json', goodVideo,
+      '--expect-size=320x180', '--expect-fps', '24', '--expect-audio', 'required',
+    ]);
+    assert.equal(cliGood.status, 0, `goodVideo failed strict check: ${cliGood.stdout}`);
+
+    // 3b. Auto-detected 125 BPM cuts via scdet must pass rhythm --strict
+    const cliRhythm125 = runSync([process.execPath, BIN, 'rhythm', '--strict', '--json', beat125Video]);
+    assert.equal(cliRhythm125.status, 0, `125 BPM auto-cut rhythm failed: ${cliRhythm125.stdout}`);
+
+    // 3c. CLI facts with waiver + blind verify + invalid requestId rejection
+    const badSrt = path.join(tmp, 'bad.srt');
+    writeFileSync(badSrt, '1\n00:00:00,000 --> 00:00:02,000\nUp to 99% faster!\n', 'utf8');
+    const factsWaiver = path.join(tmp, 'facts-waivers.json');
+    const addW = runSync([
+      process.execPath, BIN, 'waivers', factsWaiver, '--add',
+      '--judge', 'facts.unverified_number',
+      '--guard', 'bad.srt intentionally uses illustrative 99% teaser',
+      '--reason', 'Teaser caption in bad.srt uses illustrative 99% rounded figure.',
+      '--target', 'bad.srt',
+    ]);
+    assert.equal(addW.status, 0, `Failed to add facts waiver: ${addW.stderr}`);
+    const cliFactsWaived = runSync([
+      process.execPath, BIN, 'facts', factsPath, badSrt, '--waivers', factsWaiver, '--strict', '--json',
+    ]);
+    assert.equal(cliFactsWaived.status, 0, `Waived facts should pass strict: ${cliFactsWaived.stdout}`);
+
+    const cliBlindPrep = runSync([
+      process.execPath, BIN, 'blind', 'prepare', goodVideo, '--work-dir', tmp,
+    ]);
+    assert.equal(cliBlindPrep.status, 0);
+    const prepObj = JSON.parse(cliBlindPrep.stdout);
+    const blindReportFile = path.join(tmp, 'blind-report.json');
+    const checksFile = path.join(tmp, 'checks.json');
+    writeFileSync(blindReportFile, JSON.stringify({
+      impression: 'Rhythmic test cuts',
+      observations: [{ second: 0.5, observation: 'Color cut visible' }],
+    }), 'utf8');
+    writeFileSync(checksFile, JSON.stringify({
+      question: { status: 'pass', evidence: 'Clear opening', second: 0.5 },
+      causality: { status: 'pass', evidence: 'Steady cuts', second: 1.5 },
+      mapping: { status: 'pass', evidence: 'Audio matches cuts', second: 2.0 },
+      conclusion: { status: 'pass', evidence: 'Clean end', second: 3.5 },
+    }), 'utf8');
+    const cliBlindVerify = runSync([
+      process.execPath, BIN, 'blind', 'verify', prepObj.requestId,
+      '--work-dir', tmp, '--blind-report', `@${blindReportFile}`, '--checks', `@${checksFile}`,
+    ]);
+    assert.equal(cliBlindVerify.status, 0, `blind verify CLI failed: ${cliBlindVerify.stderr}`);
+    assert.equal(JSON.parse(cliBlindVerify.stdout).status, 'pass');
+
+    const badReq = runSync([process.execPath, BIN, 'blind', 'status', '../evil', '--work-dir', tmp]);
+    assert.equal(badReq.status, 2, 'Path traversal requestId must be rejected');
+
+    // 4. Full stdio MCP session (initialize -> tools/list -> all 4 tools)
+    const mcp = await runStdioMcpSession([
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'qa_video', arguments: { video_path: badVideo, strict: true } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'qa_rhythm', arguments: { media_path: goodVideo, cuts: [0.5, 1.0, 1.5, 2.0] } } },
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'qa_facts', arguments: { facts_path: factsPath, target_paths: [srtPath] } } },
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: {
+          name: 'review_blind',
+          arguments: { action: 'prepare', video_path: goodVideo, work_dir: tmp, requestId: 'req-e2e-1', mode: 'pack' },
+        },
+      },
+      {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: {
+          name: 'review_blind',
+          arguments: {
+            action: 'verify',
+            work_dir: tmp,
+            requestId: 'req-e2e-1',
+            blind_report: {
+              impression: 'Clear test pattern with rhythmic pulse.',
+              observations: [{ second: 0.5, observation: 'Visible test pattern frame' }],
+            },
+            checks: {
+              question: { status: 'pass', evidence: 'Opening visual establishes test scope', second: 0.5 },
+              causality: { status: 'pass', evidence: 'Motion progresses continuously', second: 1.5 },
+              mapping: { status: 'pass', evidence: 'Audio pulse matches visual beat', second: 2.0 },
+              conclusion: { status: 'pass', evidence: 'Ends cleanly at 4.0s', second: 3.8 },
+            },
+          },
+        },
+      },
+    ]);
+
+    assert.equal(mcp.code, 0, `MCP process failed: ${mcp.stderr}`);
+    assert.equal(mcp.lines.length, 7);
+    const byId = (id) => mcp.lines.find((l) => l.id === id);
+    assert.equal(byId(2).result.tools.length, 4);
+
+    const qaRes = JSON.parse(byId(3).result.content[0].text);
+    assert.equal(qaRes.ok, false);
+
+    const rhythmRes = JSON.parse(byId(4).result.content[0].text);
+    assert.equal(rhythmRes.status, 'OK');
+
+    const factsRes = JSON.parse(byId(5).result.content[0].text);
+    assert.equal(factsRes.ok, true);
+    assert.equal(factsRes.verified_count, 2);
+
+    const prepRes = JSON.parse(byId(6).result.content[0].text);
+    assert.equal(prepRes.status, 'awaiting_blind_review');
+    assert.ok(existsSync(prepRes.artifacts.opening_0_3s.path));
+    assert.ok(existsSync(prepRes.artifacts.contact_sheet.path));
+
+    const verifyRes = JSON.parse(byId(7).result.content[0].text);
+    assert.equal(verifyRes.status, 'pass');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}

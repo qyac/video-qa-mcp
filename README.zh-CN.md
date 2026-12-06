@@ -1,0 +1,77 @@
+# `@suan-11/video-qa-mcp`
+
+> **引擎无关的视频质检、节拍核对、事实表防幻觉与两阶段盲审 MCP 服务及 CLI**（适用于 Remotion、HyperFrames、Manim、FFmpeg 或扩散模型成片）。
+
+[English Documentation (README.md)](./README.md)
+
+## 为什么需要它
+
+AI Coding Agent 已经能用 Remotion、HyperFrames 或 Manim 批量生成视频，但普遍缺少独立的成片质检门禁来拦截以下典型“AI 废片”问题：
+- **PPT 罚站段**：连续静止超过 `3.5s`（`density.static_span`）或稀薄 2 秒窗口占比过高（`density.sparse_windows`）
+- **中段黑闪与静音轨**：`black.mid_film`、`audio.silent`
+- **假运动与画面太吵**：全片匀速慢漂（`motion.uniform_drift`，帧差 CV < 0.30）或单帧变化面积超过 1/3（`motion.crowded_area`）
+- **剪辑不踩拍**：基于低频底鼓起音重建节拍网格 + 最小二乘精修（`rhythm.off_beat`）
+- **字幕/旁白编造数字**：核对 SRT/VTT/文稿中的数字是否全部出自 `FACTS.md`（`facts.unverified_number`）
+- **创作者自评放水**：两阶段隔离盲审 `review_blind`（先匿名看首 3 秒连拍与 12 宫格接触表，再揭盲核对叙事四问）
+
+**零第三方 npm 依赖**，只需 **Node.js ≥ 20** 与本机 **`ffmpeg` / `ffprobe`**（支持 `VIDEO_QA_FFMPEG` / `VIDEO_QA_FFPROBE` 环境变量覆盖）。
+
+---
+
+## 10 秒快速接入
+
+### Claude Code
+```sh
+claude mcp add video-qa -- npx -y @suan-11/video-qa-mcp
+```
+
+### Codex CLI（`~/.codex/config.toml`）
+```toml
+[mcp_servers.video_qa]
+command = "npx"
+args = ["-y", "@suan-11/video-qa-mcp"]
+```
+
+### Cursor / Windsurf / Antigravity（`mcpServers`）
+```json
+{
+  "mcpServers": {
+    "video-qa": {
+      "command": "npx",
+      "args": ["-y", "@suan-11/video-qa-mcp"]
+    }
+  }
+}
+```
+
+### 独立 CLI（CI / 本地脚本）
+```sh
+npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required
+npx @suan-11/video-qa-mcp rhythm --strict out.mp4
+npx @suan-11/video-qa-mcp facts FACTS.md captions.srt --waivers .video-qa/waivers.json --strict
+npx @suan-11/video-qa-mcp blind prepare out.mp4
+npx @suan-11/video-qa-mcp blind verify <requestId> --blind-report @blind.json --checks @checks.json
+npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.static_span --guard "shot_2 holds formula" --reason "Narration explains equation for 4.2s" --target out.mp4
+```
+
+---
+
+## 4 个 MCP 工具
+
+| 工具 | 核心功能 | 主要输出 |
+|---|---|---|
+| `qa_video` | 单次 `ffmpeg` 解码体检、黑场/静帧、事件密度、1/3 并发面积、匀速漂移 CV、EBU R128 响度、期望规格核对（未传标 `NOT_CHECKED`） | `{ ok, tiers: { floor, reflex, finish }, specs, motion, findings }` |
+| `qa_rhythm` | 低频起音节拍网格 + 最小二乘精修；未传 `cuts` 且有视频流时自动提取硬切点 | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
+| `qa_facts` | 剥离 SRT/VTT 序号与时间轴后提取数值，对比 `FACTS.md`（`.tsx`/`.js` 源码列入 `unchecked_files`） | `{ ok, verified_count, unverified_count, unverified, unchecked_files }` |
+| `review_blind` | `prepare` 抽首 3 秒横条 `opening_0_3s.jpg` + 12 宫格 `contact_sheet.jpg` 并算 SHA-256；`verify` 验哈希防篡改并封存 `blind.json` 与叙事四问 `result.json` | `{ requestId, status, artifacts, blind_instructions }` |
+
+## 运行测试、类型检查与 Before/After 演示
+
+```sh
+npm run check
+npm run demo
+```
+
+## 开源协议
+
+MIT
