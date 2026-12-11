@@ -61,6 +61,7 @@ Usage:
   video-qa-mcp blind verify <requestId> Verify blind review & narrative checks --blind-report <json|@file> --checks <json|@file>
   video-qa-mcp blind status <requestId> Check blind review status [--work-dir <dir>] [--json]
   video-qa-mcp waivers <waivers.json>   Audit waivers or add with --add --judge <code> --guard <text> --reason <text> [--target <file>]
+  video-qa-mcp skill                    Print bundled SKILL.md for agent integration
 `);
 }
 
@@ -72,6 +73,11 @@ export async function runCli(argv) {
   }
   if (cmd === '--version' || cmd === '-v') {
     console.log(SERVER_INFO.version);
+    return 0;
+  }
+  if (cmd === 'skill') {
+    const skillPath = new URL('../skills/video-qa/SKILL.md', import.meta.url);
+    process.stdout.write(readFileSync(skillPath, 'utf8'));
     return 0;
   }
 

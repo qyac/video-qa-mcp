@@ -63,7 +63,13 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.s
 | `qa_video` | 单次 `ffmpeg` 解码体检、黑场/静帧、事件密度、1/3 并发面积、匀速漂移 CV、EBU R128 响度、期望规格核对（未传标 `NOT_CHECKED`） | `{ ok, tiers: { floor, reflex, finish }, specs, motion, findings }` |
 | `qa_rhythm` | 低频起音节拍网格 + 最小二乘精修；未传 `cuts` 且有视频流时自动提取硬切点 | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
 | `qa_facts` | 剥离 SRT/VTT 序号与时间轴后提取数值，对比 `FACTS.md`（`.tsx`/`.js` 源码列入 `unchecked_files`） | `{ ok, verified_count, unverified_count, unverified, unchecked_files }` |
-| `review_blind` | `prepare` 抽首 3 秒横条 `opening_0_3s.jpg` + 12 宫格 `contact_sheet.jpg` 并算 SHA-256；`verify` 验哈希防篡改并封存 `blind.json` 与叙事四问 `result.json` | `{ requestId, status, artifacts, blind_instructions }` |
+| `review_blind` | `prepare` 抽首 3 秒横条 `opening_0_3s.jpg` + 12 宫格 `contact_sheet.jpg` 并算 SHA-256；`verify` 验哈希防篡改并封存 `blind.json` 与叙事四问 `result.json`（`prepare`/`status` 传 `include_images: true` 可附带 Base64 JPEG 图片块） | `{ requestId, status, artifacts, blind_instructions }` |
+
+## Agent Skill 与 MCP Prompts
+
+- **安装技能包**：`npx skills add suan-11/video-qa-mcp`（或运行 `npx @suan-11/video-qa-mcp skill` 输出内置 `SKILL.md`）。
+- **内置 MCP Prompts**（`prompts/list`）：`video-qa-gate`（确定性 QA 与修片门禁）与 `blind-review-sop`（隔离盲审子智能体流程）。
+- **插件包**：仓库根目录已附带 `plugin.json`、`mcp_config.json`、`skills/video-qa/SKILL.md` 与 `agents/video-blind-reviewer.md`。
 
 ## 运行测试、类型检查与 Before/After 演示
 

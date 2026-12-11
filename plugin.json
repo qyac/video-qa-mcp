@@ -1,0 +1,17 @@
+{
+  "name": "video-qa-mcp",
+  "displayName": "Video QA MCP",
+  "version": "0.1.1",
+  "description": "Engine-agnostic video QA, beat alignment, fact-table verification, and two-stage isolated blind review for AI video agents.",
+  "author": "suan-11",
+  "homepage": "https://github.com/suan-11/video-qa-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/suan-11/video-qa-mcp.git"
+  },
+  "suggestedPrompts": [
+    "Run strict video QA and beat alignment on my latest rendered MP4",
+    "Verify subtitle numbers against FACTS.md without false positives",
+    "Prepare a two-stage isolated blind review for my video draft"
+  ]
+}

@@ -323,3 +323,21 @@ export async function getBlindReviewStatus(opts) {
     artifacts: job.artifacts,
   };
 }
+
+/**
+ * Read anonymous blind review JPEG artifacts as MCP image content blocks.
+ * @param {{ opening_0_3s?: { path?: string }, contact_sheet?: { path?: string } } | null | undefined} artifacts
+ * @returns {Promise<Array<{ type: 'image', mimeType: 'image/jpeg', data: string }>>}
+ */
+export async function readBlindArtifactImages(artifacts) {
+  const paths = [artifacts?.opening_0_3s?.path, artifacts?.contact_sheet?.path].filter(
+    (p) => typeof p === 'string' && existsSync(p),
+  );
+  /** @type {Array<{ type: 'image', mimeType: 'image/jpeg', data: string }>} */
+  const blocks = [];
+  for (const imgPath of paths) {
+    const buf = await readFile(imgPath);
+    blocks.push({ type: 'image', mimeType: 'image/jpeg', data: buf.toString('base64') });
+  }
+  return blocks;
+}

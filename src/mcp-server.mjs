@@ -7,7 +7,8 @@ import { loadAndAuditWaivers } from './lib/waivers.mjs';
 import { assessExpectations, checkLoopSeamAsync, classifyMediaFindings, scanVideoFullAsync } from './lib/media-scan.mjs';
 import { runRhythmProbeAsync } from './lib/rhythm-probe.mjs';
 import { verifyFactsAgainstFiles } from './lib/facts-probe.mjs';
-import { getBlindReviewStatus, prepareBlindReview, verifyBlindReview } from './lib/blind-review.mjs';
+import { getBlindReviewStatus, prepareBlindReview, readBlindArtifactImages, verifyBlindReview } from './lib/blind-review.mjs';
+import { getPromptResult, PROMPTS } from './lib/prompts.mjs';
 
 const PKG_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -88,6 +89,7 @@ export const TOOLS = [
         script_or_brief_path: { type: 'string' },
         facts_path: { type: 'string' },
         checks: { type: 'object' },
+        include_images: { type: 'boolean', default: false },
       },
     },
   },
@@ -252,7 +254,7 @@ export function startMcpServer() {
           id: req.id,
           result: {
             protocolVersion: PROTOCOL_VERSION,
-            capabilities: { tools: {} },
+            capabilities: { tools: {}, prompts: {} },
             serverInfo: SERVER_INFO,
           },
         });
@@ -260,13 +262,36 @@ export function startMcpServer() {
         send({ jsonrpc: '2.0', id: req.id, result: {} });
       } else if (req.method === 'tools/list') {
         send({ jsonrpc: '2.0', id: req.id, result: { tools: TOOLS } });
+      } else if (req.method === 'prompts/list') {
+        send({ jsonrpc: '2.0', id: req.id, result: { prompts: PROMPTS } });
+      } else if (req.method === 'prompts/get') {
+        const { name, arguments: pArgs } = req.params ?? {};
+        try {
+          const result = getPromptResult(name, pArgs ?? {});
+          send({ jsonrpc: '2.0', id: req.id, result });
+        } catch (pErr) {
+          send({ jsonrpc: '2.0', id: req.id, error: { code: -32602, message: pErr instanceof Error ? pErr.message : String(pErr) } });
+        }
       } else if (req.method === 'tools/call') {
         const { name, arguments: args } = req.params ?? {};
         const data = await dispatchToolCall(name, args ?? {});
+        /** @type {Array<{ type: 'text', text: string } | { type: 'image', mimeType: 'image/jpeg', data: string }>} */
+        const content = [{ type: 'text', text: JSON.stringify(data) }];
+        if (
+          name === 'review_blind' &&
+          args?.include_images === true &&
+          (args?.action === 'prepare' || args?.action === 'status') &&
+          data &&
+          typeof data === 'object' &&
+          'artifacts' in data &&
+          data.artifacts
+        ) {
+          content.push(...(await readBlindArtifactImages(data.artifacts)));
+        }
         send({
           jsonrpc: '2.0',
           id: req.id,
-          result: { content: [{ type: 'text', text: JSON.stringify(data) }] },
+          result: { content },
         });
       } else {
         send({ jsonrpc: '2.0', id: req.id, error: { code: -32601, message: `Method not found: ${req.method}` } });

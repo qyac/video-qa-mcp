@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "video-qa": {
+      "command": "npx",
+      "args": ["-y", "@suan-11/video-qa-mcp"]
+    }
+  }
+}

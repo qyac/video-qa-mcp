@@ -14,5 +14,10 @@
 - Added `jsconfig.json` + `npm run typecheck` (`tsc --noEmit` with zero runtime dependencies).
 - Added cross-platform GitHub Actions CI (`ubuntu-latest`, `macos-latest`, `windows-latest`) and `prepublishOnly` check gate.
 
+### Agent Ecosystem
+- **MCP Prompts (`prompts/list` & `prompts/get`)**: Added `video-qa-gate` and `blind-review-sop` prompt templates without increasing `tools/list` schema overhead.
+- **Multimodal `review_blind`**: Added `include_images` (`prepare` / `status`) returning base64 JPEG MCP image content blocks (`opening_0_3s.jpg`, `contact_sheet.jpg`).
+- **Universal Skill & Plugin Bundle**: Added `skills/video-qa/SKILL.md` (bundled in npm package + printable via `video-qa-mcp skill`), `agents/video-blind-reviewer.md`, `plugin.json`, and `mcp_config.json`.
+
 ## 0.1.0
 - Initial release of `@suan-11/video-qa-mcp` with `qa_video`, `qa_rhythm`, `qa_facts`, `review_blind`, three-tier verdict model, waiver audit, and standalone CLI.

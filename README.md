@@ -63,7 +63,13 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.s
 | `qa_video` | Single-pass FFmpeg decode check, black/freeze, event density, 1/3 area concurrency, C7 drift CV, EBU R128 loudness, expectation checks (`NOT_CHECKED` when omitted) | `{ ok, tiers: { floor, reflex, finish }, specs, motion, findings }` |
 | `qa_rhythm` | Low-pass bass onset beat grid + least-squares refinement; auto-detects hard cuts if omitted | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
 | `qa_facts` | Strips SRT/VTT cue numbers & timestamps, verifies numeric claims against `FACTS.md` (`.tsx`/`.js` reported as `unchecked_files`) | `{ ok, verified_count, unverified_count, unverified, unchecked_files }` |
-| `review_blind` | `prepare` -> extracts `opening_0_3s.jpg` + `contact_sheet.jpg` + SHA-256; `verify` -> checks hash, seals `blind.json` & 4 narrative checks (`question`, `causality`, `mapping`, `conclusion`) | `{ requestId, status, artifacts, blind_instructions }` |
+| `review_blind` | `prepare` -> extracts `opening_0_3s.jpg` + `contact_sheet.jpg` + SHA-256; `verify` -> checks hash, seals `blind.json` & 4 narrative checks (`question`, `causality`, `mapping`, `conclusion`). Pass `include_images: true` on `prepare`/`status` to return base64 JPEG MCP image blocks. | `{ requestId, status, artifacts, blind_instructions }` |
+
+## Agent Skill & MCP Prompts
+
+- **Install Agent Skill**: `npx skills add suan-11/video-qa-mcp` (or print bundled `SKILL.md` with `npx @suan-11/video-qa-mcp skill`).
+- **Built-in MCP Prompts** (`prompts/list`): `video-qa-gate` (deterministic QA + remediation SOP) and `blind-review-sop` (isolated subagent blind review).
+- **Plugin Bundle**: Repository includes `plugin.json`, `mcp_config.json`, `skills/video-qa/SKILL.md`, and `agents/video-blind-reviewer.md`.
 
 ## Three-Tier Verdict Model & Waivers
 

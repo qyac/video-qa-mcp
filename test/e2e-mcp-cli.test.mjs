@@ -163,11 +163,18 @@ export async function run() {
     const badReq = runSync([process.execPath, BIN, 'blind', 'status', '../evil', '--work-dir', tmp]);
     assert.equal(badReq.status, 2, 'Path traversal requestId must be rejected');
 
-    // 4. Full stdio MCP session (initialize -> tools/list -> all 4 tools)
+    const cliSkill = runSync([process.execPath, BIN, 'skill']);
+    assert.equal(cliSkill.status, 0, `CLI skill failed: ${cliSkill.stderr}`);
+    assert.ok(cliSkill.stdout.includes('name: video-qa'), 'CLI skill must output bundled SKILL.md');
+
+    // 4. Full stdio MCP session (initialize -> tools/list -> prompts -> all 4 tools + include_images)
     const mcp = await runStdioMcpSession([
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 8, method: 'prompts/list' },
+      { jsonrpc: '2.0', id: 9, method: 'prompts/get', params: { name: 'video-qa-gate', arguments: { video_path: goodVideo, expect_size: '320x180' } } },
+      { jsonrpc: '2.0', id: 10, method: 'prompts/get', params: { name: 'blind-review-sop', arguments: { video_path: goodVideo } } },
       { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'qa_video', arguments: { video_path: badVideo, strict: true } } },
       { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'qa_rhythm', arguments: { media_path: goodVideo, cuts: [0.5, 1.0, 1.5, 2.0] } } },
       { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'qa_facts', arguments: { facts_path: factsPath, target_paths: [srtPath] } } },
@@ -178,6 +185,15 @@ export async function run() {
         params: {
           name: 'review_blind',
           arguments: { action: 'prepare', video_path: goodVideo, work_dir: tmp, requestId: 'req-e2e-1', mode: 'pack' },
+        },
+      },
+      {
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'review_blind',
+          arguments: { action: 'status', work_dir: tmp, requestId: 'req-e2e-1', include_images: true },
         },
       },
       {
@@ -206,9 +222,22 @@ export async function run() {
     ]);
 
     assert.equal(mcp.code, 0, `MCP process failed: ${mcp.stderr}`);
-    assert.equal(mcp.lines.length, 7);
+    assert.equal(mcp.lines.length, 11);
     const byId = (id) => mcp.lines.find((l) => l.id === id);
+    assert.ok(byId(1).result.capabilities.prompts, 'initialize must advertise prompts capability');
     assert.equal(byId(2).result.tools.length, 4);
+    assert.equal(byId(8).result.prompts.length, 2);
+    assert.ok(byId(9).result.messages[0].content.text.includes('320x180'));
+    assert.ok(byId(10).result.messages[0].content.text.includes('include_images: true'));
+
+    const statusContent = byId(11).result.content;
+    assert.equal(statusContent.length, 3, 'status with include_images=true must return text + 2 JPEG image blocks');
+    assert.equal(statusContent[1].type, 'image');
+    assert.equal(statusContent[1].mimeType, 'image/jpeg');
+    assert.ok(statusContent[1].data.startsWith('/9j/'), 'opening_0_3s image must be valid base64 JPEG');
+    assert.equal(statusContent[2].type, 'image');
+    assert.equal(statusContent[2].mimeType, 'image/jpeg');
+    assert.ok(statusContent[2].data.startsWith('/9j/'), 'contact_sheet image must be valid base64 JPEG');
 
     const qaRes = JSON.parse(byId(3).result.content[0].text);
     assert.equal(qaRes.ok, false);
