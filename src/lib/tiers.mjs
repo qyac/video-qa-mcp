@@ -29,6 +29,7 @@ export const FINDING_CODES = {
   'spec.invalid_expectation': { tier: 'floor', summary: 'Invalid expectation parameter format' },
   'waiver.invalid': { tier: 'floor', summary: 'Waiver entry is malformed or cites an unknown judge' },
   'captions.invalid_timing': { tier: 'floor', summary: 'Subtitle cue has invalid time range or out-of-order timestamps' },
+  'external.invalid_report': { tier: 'floor', summary: 'External QA report is missing, malformed, or unrecognized' },
 
   // Reflex
   'black.mid_film': { tier: 'reflex', summary: 'Mid-video black flash or blank segment detected' },
@@ -46,6 +47,8 @@ export const FINDING_CODES = {
   'captions.silent_cue': { tier: 'reflex', summary: 'Subtitle cue spans silent speech-band audio' },
   'captions.unsubtitled_speech': { tier: 'reflex', summary: 'Sustained speech-band audio occurs without covering subtitle cue' },
   'waiver.reused_reason': { tier: 'reflex', summary: 'Boilerplate waiver reason reused verbatim' },
+  'external.error': { tier: 'reflex', summary: 'External engine QA error finding (requires rule-scoped waiver)' },
+  'external.warn': { tier: 'reflex', summary: 'External engine QA warning finding (requires rule-scoped waiver)' },
 
   // Finish
   'black.fade_in': { tier: 'finish', summary: 'Opening fade-in black interval' },
@@ -58,6 +61,7 @@ export const FINDING_CODES = {
   'loop.seam_gap': { tier: 'finish', summary: 'Loop seam first/last frame difference exceeds threshold' },
   'captions.cps_too_high': { tier: 'finish', summary: 'Subtitle reading speed exceeds comfortable chars/sec or cue flashes too briefly' },
   'waiver.house_style': { tier: 'finish', summary: 'Same judge waived >= 3 times (promote to house style)' },
+  'external.note': { tier: 'finish', summary: 'External engine QA informational note' },
 };
 
 /**
@@ -72,12 +76,17 @@ export function tierOf(code) {
 /**
  * Apply active waivers to findings (Floor findings can never be waived).
  * @param {Array<{ code: string, tier?: 'floor'|'reflex'|'finish', message: string, at?: number|null, detail?: any }>} findings
- * @param {Set<string>} activeWaivedJudges
+ * @param {Set<string>} [activeWaivedJudges]
+ * @param {Map<string, Set<string>> | null} [activeRuleWaivers]
  */
-export function applyWaiversAndSummarize(findings, activeWaivedJudges = new Set()) {
+export function applyWaiversAndSummarize(findings, activeWaivedJudges = new Set(), activeRuleWaivers = null) {
   const normalized = findings.map((f) => {
     const tier = f.tier || tierOf(f.code);
-    const waived = tier === 'reflex' && activeWaivedJudges.has(f.code);
+    const rule = f.detail?.rule ? String(f.detail.rule) : '';
+    const waived = tier === 'reflex' && (
+      activeWaivedJudges.has(f.code) ||
+      Boolean(rule && activeRuleWaivers?.get(f.code)?.has(rule))
+    );
     return { ...f, tier, waived };
   });
 

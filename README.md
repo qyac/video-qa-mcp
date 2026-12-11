@@ -1,6 +1,6 @@
 # `@suan-11/video-qa-mcp`
 
-> **Engine-agnostic video QA, beat alignment, fact-table verification, and two-stage blind review for AI video agents** (Remotion, HyperFrames, Manim, FFmpeg, or diffusion renders).
+> **Zero-dependency, cross-engine video QA, beat alignment, fact-table verification, and two-stage blind review for AI video agents** (Remotion, HyperFrames, `raea`, Manim, Motion Canvas, `ai-anim`, and FFmpeg/diffusion renders).
 
 [中文文档 (README.zh-CN.md)](./README.zh-CN.md)
 
@@ -46,14 +46,29 @@ args = ["-y", "@suan-11/video-qa-mcp"]
 
 ### Standalone CLI (GitHub Actions / Local)
 ```sh
-npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required --safe-zone auto
-npx @suan-11/video-qa-mcp rhythm --strict out.mp4
-npx @suan-11/video-qa-mcp captions --strict out.mp4 captions.srt
-npx @suan-11/video-qa-mcp facts FACTS.md captions.srt src/Video.tsx --waivers .video-qa/waivers.json --strict
+npx @suan-11/video-qa-mcp gate --strict out.mp4 --platform tiktok --timeline scenes.json --captions captions.json --facts FACTS.md --external-report check.json
+npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required --platform youtube
+npx @suan-11/video-qa-mcp rhythm --strict out.mp4 --timeline scenes.json
+npx @suan-11/video-qa-mcp captions --strict out.mp4 captions.json --fps 30
+npx @suan-11/video-qa-mcp facts FACTS.md captions.json src/Video.tsx render.json index.html scene.py --waivers .video-qa/waivers.json --strict
 npx @suan-11/video-qa-mcp blind prepare out.mp4
 npx @suan-11/video-qa-mcp blind verify <requestId> --blind-report @blind.json --checks @checks.json
-npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.static_span --guard "shot_2 holds formula" --reason "Narration explains equation for 4.2s" --target out.mp4
+npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge external.error --rule text.contrast --guard "neon pill verified" --reason "Neon glow contrast verified manually on frame 12."
 ```
+
+## Pairs With (Multi-Engine Compatibility)
+
+| Engine | Captions / Words | Fact Verification | Timeline Cuts | Upstream Report Ingestion |
+|---|---|---|---|---|
+| **Remotion** | `@remotion/captions` JSON, SRT/VTT | `.tsx`/`.jsx`/`.ts`/`.js`, `inputProps.json` | `scdet` auto-detect / `--cuts` | — |
+| **HyperFrames** | `transcribe --json`, SRT/VTT | `.html`/`.htm`, `data-composition-variables` | `index.html` (`data-start`) | `hyperframes check --json` |
+| **`raea`** | `words.json` (sec & frames) | `*.render.json` (run-folded), `words.json` | `scenes.json` | `raea check -o check.json` |
+| **Manim** | `.ass`/`.ssa`, `.srt`/`.vtt` | `.py` (`Text`/`Tex`/`voiceover`), `.ass` | `scdet` auto-detect / `--cuts` | — |
+| **`ai-anim` / FFmpeg** | `*.narration.json`, Whisper/Deepgram JSON | `*.narration.json`, `.md`, `.srt` | `*.timing.json` / `scdet` | — |
+
+### Local Validation Notes (v0.3.0)
+- Offline 4-engine examples (`examples/{remotion,raea,hyperframes,manim}/`): all 4 pass `facts --strict` with 0 unverified numbers and 0 false positives on CSS/layout/frame props.
+- Real Remotion renders (`paperfold.audio.remotion.draft.mp4` 48s @24fps, `native-full.remotion.draft.mp4` 13.9s @60fps): `gate --platform youtube --strict` caught `black.mid_film`, `density.sparse_windows`, and `rhythm.off_beat` (`103.46` BPM, median `192.7ms` offset) with `0` `floor` errors and `0` `youtube` safe-zone intrusions; `blind prepare` generated `opening_0_3s.jpg` + `contact_sheet.jpg` + SHA-256 cleanly.
 
 ---
 

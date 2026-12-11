@@ -13,7 +13,10 @@ export const PROMPTS = [
       { name: 'expect_fps', description: 'Expected frame rate (e.g. 30 or 60)', required: false },
       { name: 'expect_audio', description: 'required | none', required: false },
       { name: 'facts_path', description: 'Path to FACTS.md for numeric verification', required: false },
-      { name: 'captions_path', description: 'Path to SRT/VTT/transcript file', required: false },
+      { name: 'captions_path', description: 'Path to SRT/VTT/ASS/JSON captions or word timestamps', required: false },
+      { name: 'platform', description: 'Safe-zone preset (none|tiktok|reels|shorts|youtube|bilibili)', required: false },
+      { name: 'external_report_path', description: 'Path to raea check.json or hyperframes check --json', required: false },
+      { name: 'timeline_path', description: 'Path to scenes.json, timing.json, or HyperFrames HTML', required: false },
     ],
   },
   {
@@ -50,19 +53,23 @@ export function getPromptResult(name, args = {}) {
       ...(args.expect_fps ? { expect_fps: Number(args.expect_fps) } : {}),
       ...(args.expect_audio ? { expect_audio: args.expect_audio } : {}),
       safe_zone: 'auto',
+      ...(args.platform ? { platform: args.platform } : {}),
+      ...(args.external_report_path ? { external_report_path: args.external_report_path } : {}),
       strict: true,
     };
     const steps = [
       `Run deterministic video QA on "${videoPath}":`,
       `1. Call \`qa_video\` with ${JSON.stringify(qaArgs)}. Never leave \`expect_size\`, \`expect_fps\`, or \`expect_audio\` as \`NOT_CHECKED\` if known from the brief.`,
-      `2. If the video has audio cuts or music, call \`qa_rhythm\` with \`{ media_path: "${videoPath}", strict: true }\`.`,
+      args.timeline_path
+        ? `2. Call \`qa_rhythm\` with \`{ media_path: "${videoPath}", timeline_path: "${args.timeline_path}", strict: true }\`.`
+        : `2. If the video has audio cuts or music, call \`qa_rhythm\` with \`{ media_path: "${videoPath}", strict: true }\`.`,
       args.captions_path
-        ? `3. Call \`qa_captions\` with \`{ media_path: "${videoPath}", captions_path: "${args.captions_path}", strict: true }\` to verify subtitle timing & voiceover speech alignment.`
+        ? `3. Call \`qa_captions\` with \`{ media_path: "${videoPath}", captions_path: "${args.captions_path}", strict: true }\` to verify subtitle/word timing & voiceover speech alignment.`
         : `3. If subtitles/captions exist, call \`qa_captions\` to catch silent cues or unsubtitled speech.`,
       args.facts_path && args.captions_path
-        ? `4. Call \`qa_facts\` with \`{ facts_path: "${args.facts_path}", target_paths: ["${args.captions_path}"], strict: true }\` (also supports \`.tsx\`/\`.jsx\`/\`.ts\`/\`.js\` visible text).`
-        : `4. If \`FACTS.md\` exists, call \`qa_facts\` against subtitles, transcripts, or \`.tsx\`/\`.jsx\` source files.`,
-      `5. Fix any \`floor\` failures immediately (never waivable). Fix \`reflex\` failures in the render source—only waive intentional editorial choices with specific \`guard\` + \`reason\` (>= 12 chars).`,
+        ? `4. Call \`qa_facts\` with \`{ facts_path: "${args.facts_path}", target_paths: ["${args.captions_path}"], strict: true }\` (also supports JSX/TSX, HTML, Manim .py, ASS, and render.json).`
+        : `4. If \`FACTS.md\` exists, call \`qa_facts\` against subtitles, transcripts, HTML, Manim \`.py\`, \`render.json\`, or \`.tsx\`/\`.jsx\` source files.`,
+      `5. Fix any \`floor\` failures immediately (never waivable). Fix \`reflex\` failures in the render source—only waive intentional editorial choices with specific \`guard\` + \`reason\` (>= 12 chars; \`external.error\`/\`external.warn\` also require \`rule\`).`,
     ];
     return {
       description: prompt.description,

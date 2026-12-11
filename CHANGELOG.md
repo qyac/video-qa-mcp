@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+- **8-format captions & word-timestamp compatibility (`qa_captions` / `captions`)**: Added `.ass`/`.ssa`, `@remotion/captions` JSON (`startMs`/`endMs`), `raea` `words.json` (seconds and frame-based with `--fps`), HyperFrames `transcribe --json`, Whisper (`segments`/`words`), Deepgram JSON, and `ai-anim` `*.narration.json`, with `groupWordCues()` smart phrase grouping (`granularity: 'auto'|'cue'|'word'`) and two-stage timing/EOF vs grouped CPS validation.
+- **Multi-engine fact verification (`qa_facts` / `facts`)**: Added zero-dependency extractors for `raea` `*.render.json` (folding counter/typewriter runs across frames), HyperFrames `.html`/`.htm` (stripping `<style>`/`<script>`/attrs + reading `data-composition-variables`), Manim `.py`, `.ass`/`.ssa`, and `inputProps.json`/`variables.json`.
+- **External QA report ingestion & rule-scoped waivers (`external_report_path`)**: Ingests `raea check -o check.json` and `hyperframes check --json` into `external.error` (`reflex`), `external.warn` (`reflex`), `external.note` (`finish`), and `external.invalid_report` (`floor`). Waivers for `external.error` and `external.warn` require a specific non-wildcard `rule` field (`--rule`).
+- **Platform safe-zone presets (`platform`)**: Added `tiktok`, `reels`, `shorts`, `youtube`, and `bilibili` UI hazard presets reusing the single-pass `8fps 480x270` grayscale buffer.
+- **Timeline cut extraction & unified `gate` CLI**: Added `timeline_path` (`--timeline`) in `qa_rhythm` for `raea` `scenes.json`, HyperFrames `index.html`, and `ai-anim` `*.timing.json`; added `video-qa-mcp gate <video.mp4>` combining all probes in one command.
+- **Ecosystem distribution & 4-engine fixtures**: Added `.claude-plugin/plugin.json`, `.agents/plugins/marketplace.json`, and offline examples under `examples/{remotion,raea,hyperframes,manim}/`.
+
 ## 0.2.0
 
 ### Added

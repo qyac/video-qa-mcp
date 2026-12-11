@@ -3,86 +3,19 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ffmpegArgv, runAsync } from './proc.mjs';
 import { probeMediaInfoAsync } from './media-scan.mjs';
+import { parseCaptionsInput } from './captions-formats.mjs';
 
 const SR = 8000;
 const HOP = 800; // 100ms per envelope frame
 
-const TIME_RANGE_RE = /^\s*((?:\d{2}:)?\d{2}:\d{2}[,.]\d{3})\s*-->\s*((?:\d{2}:)?\d{2}:\d{2}[,.]\d{3})/;
-
 /**
- * Parse SRT or VTT timestamp string to seconds.
- * @param {string} ts
- * @returns {number}
- */
-function parseTimestampSec(ts) {
-  const clean = String(ts).trim().replace(',', '.');
-  const parts = clean.split(':');
-  if (parts.length === 2) {
-    const [m, s] = parts.map(Number);
-    return Number.isFinite(m) && Number.isFinite(s) ? m * 60 + s : NaN;
-  }
-  if (parts.length === 3) {
-    const [h, m, s] = parts.map(Number);
-    return Number.isFinite(h) && Number.isFinite(m) && Number.isFinite(s) ? h * 3600 + m * 60 + s : NaN;
-  }
-  return NaN;
-}
-
-/**
- * Parse `.srt` or `.vtt` subtitle cues preserving 1-based line numbers.
+ * Parse `.srt`, `.vtt`, `.ass`/`.ssa`, or JSON subtitle cues preserving 1-based line numbers.
  * @param {string} text
  * @param {string} [ext]
  * @returns {Array<{ index: number, start: number, end: number, text: string, lineNo: number }>}
  */
 export function parseSubtitleCues(text, ext = '.srt') {
-  const lines = String(text ?? '').split(/\r?\n/);
-  const isVtt = ext.toLowerCase() === '.vtt';
-  /** @type {Array<{ index: number, start: number, end: number, text: string, lineNo: number }>} */
-  const cues = [];
-
-  let i = 0;
-  while (i < lines.length) {
-    const trimmed = lines[i].trim();
-    if (!trimmed) { i++; continue; }
-    if (isVtt && (trimmed === 'WEBVTT' || trimmed.startsWith('NOTE') || trimmed.startsWith('STYLE'))) {
-      i++;
-      while (i < lines.length && lines[i].trim() !== '') i++;
-      continue;
-    }
-
-    let match = trimmed.match(TIME_RANGE_RE);
-    let timeLineIdx = i;
-    if (!match && i + 1 < lines.length && TIME_RANGE_RE.test(lines[i + 1])) {
-      match = lines[i + 1].trim().match(TIME_RANGE_RE);
-      timeLineIdx = i + 1;
-    }
-
-    if (!match) {
-      i++;
-      continue;
-    }
-
-    const start = parseTimestampSec(match[1]);
-    const end = parseTimestampSec(match[2]);
-    const textParts = [];
-    let j = timeLineIdx + 1;
-    while (j < lines.length && lines[j].trim() !== '') {
-      const cleaned = lines[j].trim().replace(/<[^>]+>/g, '').replace(/\{\\[^}]+\}/g, '').replace(/\s+/g, ' ').trim();
-      if (cleaned) textParts.push(cleaned);
-      j++;
-    }
-
-    cues.push({
-      index: cues.length + 1,
-      start,
-      end,
-      text: textParts.join(' '),
-      lineNo: timeLineIdx + 1,
-    });
-    i = j + 1;
-  }
-
-  return cues;
+  return parseCaptionsInput(text, ext).cues;
 }
 
 /**
@@ -141,7 +74,7 @@ function weightedCharCount(text) {
  * Analyze subtitle cues against media duration and speech-band envelope.
  * @param {Array<{ index: number, start: number, end: number, text: string, lineNo: number }>} cues
  * @param {Array<{ t: number, rms: number, db: number }> | null} envelope
- * @param {{ duration?: number, minUnsubtitledSec?: number, minSilentCueSec?: number, maxWeightedCps?: number, minCueSec?: number }} [opts]
+ * @param {{ duration?: number, minUnsubtitledSec?: number, minSilentCueSec?: number, maxWeightedCps?: number, minCueSec?: number, rawItems?: Array<{ index: number, start: number, end: number, text: string, lineNo: number }> }} [opts]
  */
 export function analyzeCaptionsAlignment(cues, envelope, opts = {}) {
   const duration = Number(opts.duration) || 0;
@@ -149,14 +82,17 @@ export function analyzeCaptionsAlignment(cues, envelope, opts = {}) {
   const minSilentCueSec = opts.minSilentCueSec ?? 0.6;
   const maxWeightedCps = opts.maxWeightedCps ?? 25;
   const minCueSec = opts.minCueSec ?? 0.4;
+  const rawItems = Array.isArray(opts.rawItems) ? opts.rawItems : cues;
 
   const findings = [];
   let maxWeightedCpsFound = 0;
   const silentCues = [];
   const unsubtitledSpans = [];
 
-  for (let i = 0; i < cues.length; i++) {
-    const c = cues[i];
+  // Stage 1: raw item timing & EOF checks
+  const validRawItems = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const c = rawItems[i];
     if (!Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start) {
       findings.push({
         code: 'captions.invalid_timing',
@@ -165,26 +101,34 @@ export function analyzeCaptionsAlignment(cues, envelope, opts = {}) {
       });
       continue;
     }
-    if (i > 0 && Number.isFinite(cues[i - 1].end)) {
-      if (c.start < cues[i - 1].start) {
-        findings.push({
-          code: 'captions.invalid_timing',
-          at: c.start,
-          message: `Cue #${c.index} starts at ${c.start.toFixed(2)}s before previous cue (${cues[i - 1].start.toFixed(2)}s)`,
-        });
-      } else if (c.start < cues[i - 1].end - 0.02) {
-        findings.push({
-          code: 'captions.overlap',
-          at: c.start,
-          message: `Cue #${c.index} (${c.start.toFixed(2)}s) overlaps previous cue ending at ${cues[i - 1].end.toFixed(2)}s`,
-        });
-      }
+    if (i > 0 && Number.isFinite(rawItems[i - 1].start) && c.start < rawItems[i - 1].start) {
+      findings.push({
+        code: 'captions.invalid_timing',
+        at: c.start,
+        message: `Cue #${c.index} starts at ${c.start.toFixed(2)}s before previous cue (${rawItems[i - 1].start.toFixed(2)}s)`,
+      });
     }
     if (duration > 0 && c.end > duration + 0.25) {
       findings.push({
         code: 'captions.past_eof',
         at: c.end,
         message: `Cue #${c.index} ends at ${c.end.toFixed(2)}s past media duration ${duration.toFixed(2)}s`,
+      });
+    }
+    validRawItems.push(c);
+  }
+
+  // Stage 2: grouped cue overlap & reading speed checks
+  for (let i = 0; i < cues.length; i++) {
+    const c = cues[i];
+    if (!Number.isFinite(c.start) || !Number.isFinite(c.end) || c.start < 0 || c.end <= c.start) {
+      continue;
+    }
+    if (i > 0 && Number.isFinite(cues[i - 1].end) && c.start >= cues[i - 1].start && c.start < cues[i - 1].end - 0.02) {
+      findings.push({
+        code: 'captions.overlap',
+        at: c.start,
+        message: `Cue #${c.index} (${c.start.toFixed(2)}s) overlaps previous cue ending at ${cues[i - 1].end.toFixed(2)}s`,
       });
     }
 
@@ -274,15 +218,18 @@ export function analyzeCaptionsAlignment(cues, envelope, opts = {}) {
  * Run caption timing & speech-band alignment probe asynchronously.
  * @param {string} mediaPath
  * @param {string} captionsPath
- * @param {{ minUnsubtitledSec?: number }} [opts]
+ * @param {{ minUnsubtitledSec?: number, granularity?: 'auto'|'cue'|'word', fps?: number }} [opts]
  */
 export async function runCaptionsProbeAsync(mediaPath, captionsPath, opts = {}) {
   if (!mediaPath || !existsSync(mediaPath)) throw new Error(`Media file not found: ${mediaPath}`);
   if (!captionsPath || !existsSync(captionsPath)) throw new Error(`Captions file not found: ${captionsPath}`);
 
-  const ext = path.extname(captionsPath).toLowerCase();
-  const cues = parseSubtitleCues(readFileSync(captionsPath, 'utf8'), ext);
   const info = await probeMediaInfoAsync(mediaPath);
+  const ext = path.extname(captionsPath).toLowerCase();
+  const parsed = parseCaptionsInput(readFileSync(captionsPath, 'utf8'), ext, {
+    granularity: opts.granularity ?? 'auto',
+    fps: opts.fps ?? (info.fps || 30),
+  });
 
   let envelope = null;
   if (info.hasAudio) {
@@ -302,9 +249,13 @@ export async function runCaptionsProbeAsync(mediaPath, captionsPath, opts = {}) 
     media_path: mediaPath,
     captions_path: captionsPath,
     has_audio: info.hasAudio,
-    ...analyzeCaptionsAlignment(cues, envelope, {
+    detected_format: parsed.format,
+    granularity_applied: parsed.granularityApplied,
+    raw_item_count: parsed.rawItems.length,
+    ...analyzeCaptionsAlignment(parsed.cues, envelope, {
       duration: info.duration,
       minUnsubtitledSec: opts.minUnsubtitledSec,
+      rawItems: parsed.rawItems,
     }),
   };
 }

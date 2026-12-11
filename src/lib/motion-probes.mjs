@@ -230,14 +230,63 @@ export function analyzeMotionBuffer(rawGray, opts = {}) {
   };
 }
 
+/** @type {Record<string, { orientation: 'portrait'|'landscape', zones: Record<string, [number, number, number, number]> }>} */
+export const PLATFORM_SAFE_ZONES = {
+  tiktok: {
+    orientation: 'portrait',
+    zones: {
+      top: [0, 0, 1, 0.12],
+      bottom: [0, 0.78, 1, 1],
+      right: [0.83, 0.42, 1, 0.80],
+    },
+  },
+  reels: {
+    orientation: 'portrait',
+    zones: {
+      top: [0, 0, 1, 0.14],
+      bottom: [0, 0.78, 1, 1],
+      right: [0.84, 0.48, 1, 0.80],
+    },
+  },
+  shorts: {
+    orientation: 'portrait',
+    zones: {
+      top: [0, 0, 1, 0.12],
+      bottom: [0, 0.76, 1, 1],
+      right: [0.84, 0.45, 1, 0.80],
+    },
+  },
+  youtube: {
+    orientation: 'landscape',
+    zones: {
+      top: [0, 0, 1, 0.06],
+      bottom: [0, 0.88, 1, 1],
+      bottom_right: [0.82, 0.82, 1, 1],
+    },
+  },
+  bilibili: {
+    orientation: 'landscape',
+    zones: {
+      top: [0, 0, 1, 0.10],
+      bottom: [0, 0.88, 1, 1],
+      left: [0, 0.10, 0.05, 0.88],
+      right: [0.95, 0.10, 1, 0.88],
+    },
+  },
+};
+
 /**
- * Resolve effective safe-zone profile from mode and video dimensions.
+ * Resolve effective safe-zone profile from mode, video dimensions, and optional platform preset.
  * @param {'none'|'auto'|'portrait'|'landscape'|string|undefined} mode
  * @param {number|null|undefined} width
  * @param {number|null|undefined} height
- * @returns {'portrait'|'landscape'|null}
+ * @param {'none'|'tiktok'|'reels'|'shorts'|'youtube'|'bilibili'|string|undefined} [platform]
+ * @returns {'portrait'|'landscape'|'tiktok'|'reels'|'shorts'|'youtube'|'bilibili'|null}
  */
-export function resolveSafeZoneProfile(mode, width, height) {
+export function resolveSafeZoneProfile(mode, width, height, platform) {
+  if (platform && platform !== 'none' && Object.prototype.hasOwnProperty.call(PLATFORM_SAFE_ZONES, platform)) {
+    return /** @type {'tiktok'|'reels'|'shorts'|'youtube'|'bilibili'} */ (platform);
+  }
   if (!mode || mode === 'none') return null;
   if (mode === 'portrait' || mode === 'landscape') return mode;
   if (mode === 'auto') {
@@ -250,7 +299,7 @@ export function resolveSafeZoneProfile(mode, width, height) {
  * Detect high-contrast foreground edge intrusion inside platform UI safe-zone margins
  * using the already-decoded grayscale frame buffer (zero extra FFmpeg passes).
  * @param {Uint8Array} rawGray
- * @param {{ w?: number, h?: number, fps?: number, profile?: 'portrait'|'landscape', edgeThresh?: number, maxEdgeShare?: number }} [opts]
+ * @param {{ w?: number, h?: number, fps?: number, profile?: 'portrait'|'landscape'|'tiktok'|'reels'|'shorts'|'youtube'|'bilibili'|string, edgeThresh?: number, maxEdgeShare?: number }} [opts]
  */
 export function analyzeSafeZones(rawGray, opts = {}) {
   const w = opts.w ?? FRAME_W;
@@ -273,18 +322,27 @@ export function analyzeSafeZones(rawGray, opts = {}) {
   }
 
   /** @type {Record<string, { x0: number, y0: number, x1: number, y1: number }>} */
-  const zoneDefs = profile === 'portrait'
-    ? {
-        top: { x0: 0, y0: 0, x1: w, y1: Math.round(0.10 * h) },
-        bottom: { x0: 0, y0: Math.round(0.80 * h), x1: w, y1: h },
-        right: { x0: Math.round(0.85 * w), y0: Math.round(0.45 * h), x1: w, y1: Math.round(0.85 * h) },
-      }
-    : {
-        top: { x0: 0, y0: 0, x1: w, y1: Math.round(0.05 * h) },
-        bottom: { x0: 0, y0: Math.round(0.90 * h), x1: w, y1: h },
-        left: { x0: 0, y0: Math.round(0.05 * h), x1: Math.round(0.05 * w), y1: Math.round(0.90 * h) },
-        right: { x0: Math.round(0.95 * w), y0: Math.round(0.05 * h), x1: w, y1: Math.round(0.90 * h) },
+  const zoneDefs = {};
+  const platformPreset = PLATFORM_SAFE_ZONES[profile];
+  if (platformPreset) {
+    for (const [name, [nx0, ny0, nx1, ny1]] of Object.entries(platformPreset.zones)) {
+      zoneDefs[name] = {
+        x0: Math.round(nx0 * w),
+        y0: Math.round(ny0 * h),
+        x1: Math.round(nx1 * w),
+        y1: Math.round(ny1 * h),
       };
+    }
+  } else if (profile === 'portrait') {
+    zoneDefs.top = { x0: 0, y0: 0, x1: w, y1: Math.round(0.10 * h) };
+    zoneDefs.bottom = { x0: 0, y0: Math.round(0.80 * h), x1: w, y1: h };
+    zoneDefs.right = { x0: Math.round(0.85 * w), y0: Math.round(0.45 * h), x1: w, y1: Math.round(0.85 * h) };
+  } else {
+    zoneDefs.top = { x0: 0, y0: 0, x1: w, y1: Math.round(0.05 * h) };
+    zoneDefs.bottom = { x0: 0, y0: Math.round(0.90 * h), x1: w, y1: h };
+    zoneDefs.left = { x0: 0, y0: Math.round(0.05 * h), x1: Math.round(0.05 * w), y1: Math.round(0.90 * h) };
+    zoneDefs.right = { x0: Math.round(0.95 * w), y0: Math.round(0.05 * h), x1: w, y1: Math.round(0.90 * h) };
+  }
 
   const stride = Math.max(1, Math.round(fps));
   /** @type {Record<string, { intrudedFrames: number, peakShare: number, worstAtSec: number|null }>} */

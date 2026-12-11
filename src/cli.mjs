@@ -18,10 +18,19 @@ const CLI_OPTIONS = {
   'expect-duration': { type: 'string' },
   'expect-audio': { type: 'string' },
   'safe-zone': { type: 'string' },
+  platform: { type: 'string' },
+  'external-report': { type: 'string' },
   waivers: { type: 'string' },
   cuts: { type: 'string' },
+  timeline: { type: 'string' },
   bpm: { type: 'string' },
   tol: { type: 'string' },
+  granularity: { type: 'string' },
+  fps: { type: 'string' },
+  rule: { type: 'string' },
+  rhythm: { type: 'boolean', default: false },
+  captions: { type: 'string' },
+  targets: { type: 'string' },
   audience: { type: 'string' },
   'work-dir': { type: 'string' },
   judge: { type: 'string' },
@@ -54,17 +63,22 @@ Usage:
   video-qa-mcp check <video.mp4>        Run technical + motion + density QA
     [--expect-size 1920x1080] [--expect-fps 60] [--expect-duration 15]
     [--expect-audio required|none] [--safe-zone none|auto|portrait|landscape]
-    [--loop] [--waivers <path>] [--strict] [--json]
+    [--platform none|tiktok|reels|shorts|youtube|bilibili]
+    [--external-report <check.json>] [--loop] [--waivers <path>] [--strict] [--json]
   video-qa-mcp rhythm <media>           Check cut-to-beat alignment
-    [--cuts 1.0,2.5,4.0] [--bpm 120] [--tol 35] [--waivers <path>] [--strict] [--json]
+    [--cuts 1.0,2.5,4.0] [--timeline <path>] [--bpm 120] [--tol 35] [--waivers <path>] [--strict] [--json]
   video-qa-mcp facts <FACTS.md> <files...>
                                         Verify numeric claims against facts file [--waivers <path>] [--strict] [--json]
-  video-qa-mcp captions <media> <captions.srt|vtt>
-                                        Check subtitle timing & voiceover speech alignment [--waivers <path>] [--strict] [--json]
+  video-qa-mcp captions <media> <captions>
+                                        Check subtitle/word timing & speech alignment
+    [--granularity auto|cue|word] [--fps 30] [--waivers <path>] [--strict] [--json]
+  video-qa-mcp gate <video.mp4>         Run unified multi-probe QA gate (video + optional rhythm/captions/facts)
+    [--rhythm] [--timeline <path>] [--captions <path>] [--facts <FACTS.md>] [--targets <a,b>]
+    [--platform <preset>] [--external-report <check.json>] [--waivers <path>] [--strict] [--json]
   video-qa-mcp blind prepare <video>    Prepare anonymous blind review pack [--audience "..."] [--work-dir <dir>] [--json]
   video-qa-mcp blind verify <requestId> Verify blind review & narrative checks --blind-report <json|@file> --checks <json|@file>
   video-qa-mcp blind status <requestId> Check blind review status [--work-dir <dir>] [--json]
-  video-qa-mcp waivers <waivers.json>   Audit waivers or add with --add --judge <code> --guard <text> --reason <text> [--target <file>]
+  video-qa-mcp waivers <waivers.json>   Audit waivers or add with --add --judge <code> --guard <text> --reason <text> [--rule <name>] [--target <file>]
   video-qa-mcp skill                    Print bundled SKILL.md for agent integration
 `);
 }
@@ -112,6 +126,8 @@ export async function runCli(argv) {
         ...(values['expect-duration'] !== undefined ? { expect_duration: Number(values['expect-duration']) } : {}),
         ...(values['expect-audio'] !== undefined ? { expect_audio: values['expect-audio'] } : {}),
         ...(values['safe-zone'] !== undefined ? { safe_zone: values['safe-zone'] } : {}),
+        ...(values.platform !== undefined ? { platform: values.platform } : {}),
+        ...(values['external-report'] !== undefined ? { external_report_path: path.resolve(String(values['external-report'])) } : {}),
         check_loop: Boolean(values.loop),
         ...(values.waivers !== undefined ? { waivers_path: path.resolve(String(values.waivers)) } : {}),
         strict,
@@ -136,6 +152,7 @@ export async function runCli(argv) {
       const res = await dispatchToolCall('qa_rhythm', {
         media_path: media,
         ...(cuts ? { cuts } : {}),
+        ...(values.timeline !== undefined ? { timeline_path: path.resolve(String(values.timeline)) } : {}),
         ...(values.bpm !== undefined ? { bpm: Number(values.bpm) } : {}),
         ...(values.tol !== undefined ? { tolerance_ms: Number(values.tol) } : {}),
         ...(values.waivers !== undefined ? { waivers_path: path.resolve(String(values.waivers)) } : {}),
@@ -175,15 +192,106 @@ export async function runCli(argv) {
       const res = await dispatchToolCall('qa_captions', {
         media_path: mediaPath,
         captions_path: captionsPath,
+        ...(values.granularity !== undefined ? { granularity: values.granularity } : {}),
+        ...(values.fps !== undefined ? { fps: Number(values.fps) } : {}),
         ...(values.waivers !== undefined ? { waivers_path: path.resolve(String(values.waivers)) } : {}),
         strict,
       });
       if (asJson) console.log(JSON.stringify(res, null, 2));
       else {
-        console.log(`${res.ok ? 'PASS' : 'FAIL'} captions: cues=${res.cue_count}, max_cps=${res.max_weighted_cps}, silent=${res.silent_cues.length}, unsubtitled=${res.unsubtitled_spans.length}`);
+        console.log(`${res.ok ? 'PASS' : 'FAIL'} captions (${res.detected_format}, ${res.granularity_applied}): cues=${res.cue_count}, max_cps=${res.max_weighted_cps}, silent=${res.silent_cues.length}, unsubtitled=${res.unsubtitled_spans.length}`);
         for (const f of res.findings) console.log(`  [${f.tier}:${f.code}${f.waived ? ':waived' : ''}] ${f.message}`);
       }
       return res.ok ? 0 : 1;
+    }
+
+    if (cmd === 'gate') {
+      const video = positionals[0];
+      if (!video) { console.error('Missing <video.mp4>'); return 2; }
+      const waiversOpt = values.waivers !== undefined ? { waivers_path: path.resolve(String(values.waivers)) } : {};
+
+      const videoRes = await dispatchToolCall('qa_video', {
+        video_path: video,
+        ...(values['expect-size'] !== undefined ? { expect_size: values['expect-size'] } : {}),
+        ...(values['expect-fps'] !== undefined ? { expect_fps: Number(values['expect-fps']) } : {}),
+        ...(values['expect-duration'] !== undefined ? { expect_duration: Number(values['expect-duration']) } : {}),
+        ...(values['expect-audio'] !== undefined ? { expect_audio: values['expect-audio'] } : {}),
+        ...(values['safe-zone'] !== undefined ? { safe_zone: values['safe-zone'] } : {}),
+        ...(values.platform !== undefined ? { platform: values.platform } : {}),
+        ...(values['external-report'] !== undefined ? { external_report_path: path.resolve(String(values['external-report'])) } : {}),
+        check_loop: Boolean(values.loop),
+        ...waiversOpt,
+        strict,
+      });
+
+      const gates = { video: videoRes };
+      const runRhythm = Boolean(values.rhythm || values.timeline || values.cuts || values.bpm);
+      if (runRhythm) {
+        const cuts = typeof values.cuts === 'string'
+          ? values.cuts.split(',').map((s) => Number(s.trim())).filter(Number.isFinite)
+          : undefined;
+        gates.rhythm = await dispatchToolCall('qa_rhythm', {
+          media_path: video,
+          ...(cuts ? { cuts } : {}),
+          ...(values.timeline !== undefined ? { timeline_path: path.resolve(String(values.timeline)) } : {}),
+          ...(values.bpm !== undefined ? { bpm: Number(values.bpm) } : {}),
+          ...(values.tol !== undefined ? { tolerance_ms: Number(values.tol) } : {}),
+          ...waiversOpt,
+          strict,
+        });
+      }
+
+      if (values.captions) {
+        gates.captions = await dispatchToolCall('qa_captions', {
+          media_path: video,
+          captions_path: String(values.captions),
+          ...(values.granularity !== undefined ? { granularity: values.granularity } : {}),
+          ...(values.fps !== undefined ? { fps: Number(values.fps) } : {}),
+          ...waiversOpt,
+          strict,
+        });
+      }
+
+      if (values.facts) {
+        const targetList = typeof values.targets === 'string'
+          ? values.targets.split(',').map((s) => s.trim()).filter(Boolean)
+          : (values.captions ? [String(values.captions)] : []);
+        if (!targetList.length) {
+          console.error('Usage with --facts requires --targets <a,b> or --captions <path>');
+          return 2;
+        }
+        gates.facts = await dispatchToolCall('qa_facts', {
+          facts_path: String(values.facts),
+          target_paths: targetList,
+          ...waiversOpt,
+          strict,
+        });
+      }
+
+      const gateEntries = Object.entries(gates);
+      const ok = gateEntries.every(([, g]) => Boolean(g?.ok));
+      const mergedTiers = {
+        floor: { active: 0, waived: 0 },
+        reflex: { active: 0, waived: 0 },
+        finish: { active: 0, waived: 0 },
+      };
+      for (const [, g] of gateEntries) {
+        for (const t of ['floor', 'reflex', 'finish']) {
+          mergedTiers[t].active += g?.tiers?.[t]?.active ?? 0;
+          mergedTiers[t].waived += g?.tiers?.[t]?.waived ?? 0;
+        }
+      }
+
+      const payload = { ok, strict, file: videoRes.file, tiers: mergedTiers, gates };
+      if (asJson) {
+        console.log(JSON.stringify(payload, null, 2));
+      } else {
+        console.log(`${ok ? 'PASS' : 'FAIL'} gate ${path.basename(videoRes.file)} (floor=${mergedTiers.floor.active}, reflex=${mergedTiers.reflex.active}, waived=${mergedTiers.reflex.waived}, finish=${mergedTiers.finish.active})`);
+        for (const [name, g] of gateEntries) {
+          console.log(`  [${name}] ${g.ok ? 'PASS' : 'FAIL'} (floor=${g.tiers?.floor?.active ?? 0}, reflex=${g.tiers?.reflex?.active ?? 0})`);
+        }
+      }
+      return ok ? 0 : 1;
     }
 
     if (cmd === 'blind') {
@@ -235,6 +343,7 @@ export async function runCli(argv) {
           judge: String(values.judge ?? ''),
           guard: String(values.guard ?? ''),
           reason: String(values.reason ?? ''),
+          ...(values.rule !== undefined ? { rule: String(values.rule) } : {}),
           ...(values.target !== undefined ? { target: String(values.target) } : {}),
         });
         console.log(JSON.stringify({ ok: true, filePath, ...res }, null, 2));

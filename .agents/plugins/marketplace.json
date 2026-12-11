@@ -1,0 +1,17 @@
+{
+  "name": "video-qa-mcp",
+  "owner": {
+    "name": "suan-11"
+  },
+  "plugins": [
+    {
+      "name": "video-qa-mcp",
+      "description": "Cross-engine video QA, beat alignment, fact verification, and isolated blind review for Remotion, HyperFrames, raea, Manim, Motion Canvas, and FFmpeg.",
+      "version": "0.3.0",
+      "source": ".",
+      "mcp": "./mcp_config.json",
+      "skills": ["./skills/video-qa"],
+      "agents": ["./agents/video-blind-reviewer.md"]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # `@suan-11/video-qa-mcp`
 
-> **引擎无关的视频质检、节拍核对、事实表防幻觉与两阶段盲审 MCP 服务及 CLI**（适用于 Remotion、HyperFrames、Manim、FFmpeg 或扩散模型成片）。
+> **零依赖、跨引擎的视频质检、节拍核对、事实表防幻觉与两阶段隔离盲审层**（兼容 Remotion、HyperFrames、`raea`、Manim、Motion Canvas、`ai-anim` 与 FFmpeg/扩散模型成片）。
 
 [English Documentation (README.md)](./README.md)
 
@@ -46,14 +46,29 @@ args = ["-y", "@suan-11/video-qa-mcp"]
 
 ### 独立 CLI（CI / 本地脚本）
 ```sh
-npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required --safe-zone auto
-npx @suan-11/video-qa-mcp rhythm --strict out.mp4
-npx @suan-11/video-qa-mcp captions --strict out.mp4 captions.srt
-npx @suan-11/video-qa-mcp facts FACTS.md captions.srt src/Video.tsx --waivers .video-qa/waivers.json --strict
+npx @suan-11/video-qa-mcp gate --strict out.mp4 --platform tiktok --timeline scenes.json --captions captions.json --facts FACTS.md --external-report check.json
+npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required --platform bilibili
+npx @suan-11/video-qa-mcp rhythm --strict out.mp4 --timeline scenes.json
+npx @suan-11/video-qa-mcp captions --strict out.mp4 captions.json --fps 30
+npx @suan-11/video-qa-mcp facts FACTS.md captions.json src/Video.tsx render.json index.html scene.py --waivers .video-qa/waivers.json --strict
 npx @suan-11/video-qa-mcp blind prepare out.mp4
 npx @suan-11/video-qa-mcp blind verify <requestId> --blind-report @blind.json --checks @checks.json
-npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.static_span --guard "shot_2 holds formula" --reason "Narration explains equation for 4.2s" --target out.mp4
+npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge external.error --rule text.contrast --guard "neon pill verified" --reason "Neon glow contrast verified manually on frame 12."
 ```
+
+## 多引擎兼容矩阵
+
+| 引擎 | 字幕 / 词点 | 事实核查（`qa_facts`） | 时间线切点 | 外部报告融合 |
+|---|---|---|---|---|
+| **Remotion** | `@remotion/captions` JSON、SRT/VTT | `.tsx`/`.jsx`/`.ts`/`.js`、`inputProps.json` | `scdet` 自动提取 / `--cuts` | — |
+| **HyperFrames** | `transcribe --json`、SRT/VTT | `.html`/`.htm`、`data-composition-variables` | `index.html` (`data-start`) | `hyperframes check --json` |
+| **`raea`** | `words.json`（秒 / 帧） | `*.render.json`（动态折叠）、`words.json` | `scenes.json` | `raea check -o check.json` |
+| **Manim** | `.ass`/`.ssa`、SRT/VTT | `.py`（`Text`/`Tex`/`voiceover`）、`.ass` | `scdet` 自动提取 / `--cuts` | — |
+| **`ai-anim` / FFmpeg** | `*.narration.json`、Whisper/Deepgram JSON | `*.narration.json`、`.md`、`.srt` | `*.timing.json` / `scdet` | — |
+
+### v0.3.0 本地实测记录
+- 四引擎离线夹具（`examples/{remotion,raea,hyperframes,manim}/`）：全部通过 `facts --strict`，0 漏报、0 布局/样式误报。
+- 真实 Remotion 渲染成片（`paperfold.audio.remotion.draft.mp4` 48s @24fps、`native-full.remotion.draft.mp4` 13.9s @60fps）：`gate --platform youtube --strict` 准确检出 `black.mid_film`、`density.sparse_windows` 与 `rhythm.off_beat`（103.46 BPM，中位偏移 192.7ms），`floor` 与 `youtube` 安全区均为 0 误报；`blind prepare` 正常生成 `opening_0_3s.jpg`、`contact_sheet.jpg` 与 SHA-256。
 
 ---
 

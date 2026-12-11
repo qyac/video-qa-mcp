@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "browserSkipped": false,
+  "lint": { "ok": true },
+  "runtime": { "ok": true },
+  "layout": { "ok": true },
+  "motion": { "ok": true },
+  "contrast": { "ok": true },
+  "craft": { "ok": true }
+}

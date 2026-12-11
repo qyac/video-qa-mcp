@@ -1,6 +1,6 @@
 ---
 name: video-qa
-description: Automated post-render video QA, beat alignment, fact-table verification, and two-stage isolated blind review for Remotion, HyperFrames, Manim, FFmpeg, or AI-generated videos. Use after rendering any video draft or before delivering final media.
+description: Automated post-render video QA, beat alignment, fact-table verification, and two-stage isolated blind review for Remotion, HyperFrames, raea, Manim, Motion Canvas, FFmpeg, or AI-generated videos. Use after rendering any video draft or before delivering final media.
 ---
 
 # Video QA & Two-Stage Blind Review
@@ -11,10 +11,11 @@ Run deterministic signal checks and isolated blind review before delivering any 
 
 Never leave `expect_size`, `expect_fps`, or `expect_audio` as `NOT_CHECKED` when known from the brief:
 - **Landscape 16:9**: `1920x1080` | **Portrait 9:16**: `1080x1920`
-- Call `qa_video({ video_path, expect_size, expect_fps, expect_audio, safe_zone: "auto", strict: true })`.
-- If the cut has music/beats, call `qa_rhythm({ media_path, strict: true })` (auto-detects native-FPS hard cuts via `scdet` and fits bass onsets).
-- If subtitles/captions exist, call `qa_captions({ media_path, captions_path, strict: true })` to verify timing, CPS, and voiceover speech alignment.
-- If a `FACTS.md` exists, call `qa_facts({ facts_path, target_paths, strict: true })` against `.srt`/`.vtt`/`.md`/`.txt` or `.tsx`/`.jsx`/`.ts`/`.js` (visible JSX text & copy keys are scanned; layout/CSS props are ignored).
+- Call `qa_video({ video_path, expect_size, expect_fps, expect_audio, safe_zone: "auto", platform: "youtube|tiktok|reels|shorts|bilibili", external_report_path, strict: true })`.
+- If the cut has music/beats, call `qa_rhythm({ media_path, timeline_path, strict: true })` (reads `scenes.json`/`timing.json`/HyperFrames HTML or auto-detects native-FPS hard cuts via `scdet`).
+- If subtitles/captions exist, call `qa_captions({ media_path, captions_path, granularity: "auto", strict: true })` (supports `.srt`, `.vtt`, `.ass`/`.ssa`, `@remotion/captions`, `raea` `words.json`, HyperFrames `transcribe --json`, Whisper/Deepgram JSON, `ai-anim` `narration.json`).
+- If a `FACTS.md` exists, call `qa_facts({ facts_path, target_paths, strict: true })` against subtitles/word JSON, `raea` `render.json`, `.html`, Manim `.py`, `inputProps.json`, or `.tsx`/`.jsx`/`.ts`/`.js`.
+- Or run the single-command CLI gate: `npx @suan-11/video-qa-mcp gate out.mp4 --platform tiktok --timeline scenes.json --captions captions.json --facts FACTS.md --external-report check.json --strict`.
 
 ## Step 2: Remediate Findings (or Justify Waivers)
 
@@ -31,9 +32,11 @@ Never leave `expect_size`, `expect_fps`, or `expect_audio` as `NOT_CHECKED` when
 | `rhythm.off_beat` | `reflex` | Shift cut timestamps in `worstCuts` by `-offsetMs` onto `nearestBeatSec` (rounded to nearest frame). |
 | `captions.invalid_timing` | `floor` | **Never waivable.** Fix `end <= start` or out-of-order subtitle timestamps. |
 | `captions.silent_cue`, `captions.unsubtitled_speech`, `captions.overlap`, `captions.past_eof` | `reflex` | Re-align subtitle cue timestamps to voiceover speech bursts or add missing cues. |
-| `facts.unverified_number` | `reflex` | Fix hallucinated number in captions/script/JSX OR add the verified source figure to `FACTS.md`. |
+| `facts.unverified_number` | `reflex` | Fix hallucinated number in captions/script/JSX/HTML/Manim/render.json OR add the verified source figure to `FACTS.md`. |
+| `external.error`, `external.warn` | `reflex` | Fix upstream `raea`/`hyperframes` finding OR waive with explicit `rule` (wildcard `*` forbidden) + `guard` + `reason`. |
+| `external.invalid_report` | `floor` | **Never waivable.** Provide a valid `raea check` or `hyperframes check --json` file. |
 
-- **Waiver discipline**: Only waive `reflex` findings for intentional editorial choices (e.g., holding a complex equation). Every waiver in `.video-qa/waivers.json` must include `judge`, `guard` (verifiable evidence), `reason` (>= 12 unique chars—never reuse boilerplate), and optional `target`.
+- **Waiver discipline**: Only waive `reflex` findings for intentional editorial choices (e.g., holding a complex equation). Every waiver in `.video-qa/waivers.json` must include `judge`, `guard` (verifiable evidence), `reason` (>= 12 unique chars—never reuse boilerplate), and optional `target`. Waivers for `external.error` / `external.warn` **must** include a specific `rule` field (`*` is rejected).
 
 ## Step 3: Two-Stage Isolated Blind Review (Anti-Bias)
 

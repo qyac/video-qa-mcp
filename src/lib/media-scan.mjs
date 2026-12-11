@@ -321,7 +321,7 @@ function parseVolumedetect(stderr) {
  * Single-pass async FFmpeg decode for qa_video: decode integrity, black/freeze,
  * 8fps 480x270 motion/density buffer, optional safe-zone check, volumedetect, and EBU R128 loudnorm.
  * @param {string} file
- * @param {{ decode?: boolean, loudness?: boolean, timeoutMs?: number, safeZone?: 'none'|'auto'|'portrait'|'landscape'|string, motionOpts?: Parameters<typeof analyzeMotionBuffer>[1] }} [opts]
+ * @param {{ decode?: boolean, loudness?: boolean, timeoutMs?: number, safeZone?: 'none'|'auto'|'portrait'|'landscape'|string, platform?: string, motionOpts?: Parameters<typeof analyzeMotionBuffer>[1] }} [opts]
  */
 export async function scanVideoFullAsync(file, opts = {}) {
   const info = await probeMediaInfoAsync(file);
@@ -373,7 +373,7 @@ export async function scanVideoFullAsync(file, opts = {}) {
       freeze = close(parseDetectIntervals(r.stderr, 'freeze'));
       if (r.status === 0 && r.stdoutBuf.length > 0) {
         motion = analyzeMotionBuffer(r.stdoutBuf, opts.motionOpts);
-        const profile = resolveSafeZoneProfile(opts.safeZone, info.width, info.height);
+        const profile = resolveSafeZoneProfile(opts.safeZone, info.width, info.height, opts.platform);
         if (profile) {
           safeZone = analyzeSafeZones(r.stdoutBuf, { profile });
         }

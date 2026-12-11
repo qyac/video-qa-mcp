@@ -1,6 +1,7 @@
 // @ts-check
 import { ffmpegArgv, runAsync, runSync } from './proc.mjs';
 import { probeMediaInfo, probeMediaInfoAsync } from './media-scan.mjs';
+import { extractTimelineCuts } from './timeline-cuts.mjs';
 
 const SR = 8000;
 const HOP = 80; // 10ms per envelope frame
@@ -314,12 +315,17 @@ function finalizeRhythmResult(cuts, cutsSource, audioBuf, opts) {
 /**
  * Run rhythm probe on a media file (MP4/MP3/WAV) synchronously.
  * @param {string} mediaPath
- * @param {{ cuts?: number[], bpm?: number, toleranceMs?: number }} [opts]
+ * @param {{ cuts?: number[], timelinePath?: string, bpm?: number, toleranceMs?: number }} [opts]
  */
 export function runRhythmProbe(mediaPath, opts = {}) {
   const info = probeMediaInfo(mediaPath);
   let cuts = Array.isArray(opts.cuts) ? opts.cuts.map(Number).filter((x) => Number.isFinite(x) && x >= 0) : null;
   let cutsSource = 'user_supplied';
+  if (!cuts && opts.timelinePath) {
+    const tl = extractTimelineCuts(opts.timelinePath, { fps: info.fps || 30 });
+    cuts = tl.cuts;
+    cutsSource = `timeline:${tl.kind}`;
+  }
   let audioBuf = null;
 
   if (!cuts) {
@@ -402,12 +408,17 @@ export function runRhythmProbe(mediaPath, opts = {}) {
 /**
  * Run rhythm probe on a media file (MP4/MP3/WAV) asynchronously in a single FFmpeg pass.
  * @param {string} mediaPath
- * @param {{ cuts?: number[], bpm?: number, toleranceMs?: number }} [opts]
+ * @param {{ cuts?: number[], timelinePath?: string, bpm?: number, toleranceMs?: number }} [opts]
  */
 export async function runRhythmProbeAsync(mediaPath, opts = {}) {
   const info = await probeMediaInfoAsync(mediaPath);
   let cuts = Array.isArray(opts.cuts) ? opts.cuts.map(Number).filter((x) => Number.isFinite(x) && x >= 0) : null;
   let cutsSource = 'user_supplied';
+  if (!cuts && opts.timelinePath) {
+    const tl = extractTimelineCuts(opts.timelinePath, { fps: info.fps || 30 });
+    cuts = tl.cuts;
+    cutsSource = `timeline:${tl.kind}`;
+  }
   let audioBuf = null;
 
   if (!cuts) {

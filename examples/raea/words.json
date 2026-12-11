@@ -1,0 +1,8 @@
+[
+  { "text": "Throughput", "from": 0, "to": 18 },
+  { "text": "reached", "from": 18, "to": 36 },
+  { "text": "98.5%", "from": 36, "to": 60 },
+  { "text": "at", "from": 60, "to": 72 },
+  { "text": "4.5x", "from": 72, "to": 90 },
+  { "text": "speed.", "from": 90, "to": 110 }
+]

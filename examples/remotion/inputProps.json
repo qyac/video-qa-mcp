@@ -1,0 +1,9 @@
+{
+  "width": 1920,
+  "height": 1080,
+  "fps": 60,
+  "durationInFrames": 360,
+  "backgroundColor": "#0b1020",
+  "headline": "3.2x faster at 60fps",
+  "subheadline": "98% pass rate across benchmarks"
+}

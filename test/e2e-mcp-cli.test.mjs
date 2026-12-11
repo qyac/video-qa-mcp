@@ -271,6 +271,77 @@ export async function run() {
 
     const verifyRes = JSON.parse(byId(7).result.content[0].text);
     assert.equal(verifyRes.status, 'pass');
+
+    // 4. v0.3.0 CLI checks: word-level Remotion captions, --timeline rhythm, --platform, --external-report + rule waiver, and `gate`
+    const remCap = path.join(tmp, 'remotion-words.json');
+    writeFileSync(remCap, JSON.stringify([
+      { text: 'Speedup', startMs: 0, endMs: 250 },
+      { text: 'is', startMs: 250, endMs: 450 },
+      { text: '3.2x', startMs: 450, endMs: 750 },
+      { text: 'at', startMs: 750, endMs: 950 },
+      { text: '60fps.', startMs: 950, endMs: 1350 },
+    ]), 'utf8');
+    const cliCap = runSync([process.execPath, BIN, 'captions', goodVideo, remCap, '--json']);
+    assert.equal(cliCap.status, 0, `captions CLI failed: ${cliCap.stderr}`);
+    const capJson = JSON.parse(cliCap.stdout);
+    assert.equal(capJson.detected_format, 'remotion-captions-json');
+    assert.equal(capJson.granularity_applied, 'cue');
+    assert.equal(capJson.raw_item_count, 5);
+    assert.equal(capJson.cue_count, 1);
+
+    const tlFile = path.join(tmp, 'scenes.json');
+    writeFileSync(tlFile, JSON.stringify({
+      fps: 24,
+      scenes: [
+        { id: 's1', from: 0, to: 12 },
+        { id: 's2', from: 12, to: 24 },
+        { id: 's3', from: 24, to: 36 },
+        { id: 's4', from: 36, to: 48 },
+      ],
+    }), 'utf8');
+    const cliTl = runSync([process.execPath, BIN, 'rhythm', goodVideo, '--timeline', tlFile, '--strict', '--json']);
+    assert.equal(cliTl.status, 0, `rhythm --timeline failed: ${cliTl.stdout}`);
+    assert.equal(JSON.parse(cliTl.stdout).cuts_source, 'timeline:raea-scenes');
+
+    const extReport = path.join(tmp, 'raea-check.json');
+    writeFileSync(extReport, JSON.stringify({
+      fps: 24,
+      passed: ['motion.bounds'],
+      findings: [{ check: 'text.contrast', level: 'error', frames: [12, 24], says: 'Low contrast' }],
+    }), 'utf8');
+    const cliGateFail = runSync([
+      process.execPath, BIN, 'gate', goodVideo,
+      '--platform', 'tiktok',
+      '--external-report', extReport,
+      '--strict', '--json',
+    ]);
+    assert.equal(cliGateFail.status, 1, 'gate --strict must fail on unwaived external.error');
+    const gateFailJson = JSON.parse(cliGateFail.stdout);
+    assert.equal(gateFailJson.gates.video.safeZone.profile, 'tiktok');
+    assert.equal(gateFailJson.gates.video.externalReport.engine, 'raea');
+
+    const ruleWaiver = path.join(tmp, 'rule-waivers.json');
+    const addWaiver = runSync([
+      process.execPath, BIN, 'waivers', ruleWaiver, '--add',
+      '--judge', 'external.error', '--rule', 'text.contrast',
+      '--guard', 'neon pill verified', '--reason', 'Neon glow contrast verified manually on frame 12.',
+    ]);
+    assert.equal(addWaiver.status, 0, `waivers --add --rule failed: ${addWaiver.stderr}`);
+
+    const cliGatePass = runSync([
+      process.execPath, BIN, 'gate', goodVideo,
+      '--timeline', tlFile,
+      '--captions', remCap,
+      '--facts', factsPath,
+      '--targets', remCap,
+      '--external-report', extReport,
+      '--waivers', ruleWaiver,
+      '--strict', '--json',
+    ]);
+    assert.equal(cliGatePass.status, 0, `gate --strict with rule waiver should pass: ${cliGatePass.stdout}`);
+    const gatePassJson = JSON.parse(cliGatePass.stdout);
+    assert.equal(gatePassJson.ok, true);
+    assert.equal(gatePassJson.tiers.reflex.waived, 1);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

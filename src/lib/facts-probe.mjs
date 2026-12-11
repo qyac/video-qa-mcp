@@ -1,18 +1,27 @@
 // @ts-check
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import {
+  extractAssTextLines,
+  extractHtmlVisibleLines,
+  extractPythonManimLines,
+  extractStructuredJsonLines,
+} from './facts-extractors.mjs';
 
 const JS_CODE_EXTS = new Set(['.tsx', '.jsx', '.ts', '.js', '.mjs', '.cjs']);
+const HTML_CODE_EXTS = new Set(['.html', '.htm']);
+const PY_CODE_EXTS = new Set(['.py']);
+const UNSUPPORTED_CODE_EXTS = new Set(['.rs', '.go', '.java', '.cpp', '.c', '.rb', '.php']);
 const COPY_PROP_RE = /(?:text|caption|subtitle|title|headline|narration|voiceover|copy|body|stat|metric|claim)\s*:\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
 const SRT_TIME_RE = /^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/;
 const VTT_TIME_RE = /^\s*(?:\d{2}:)?\d{2}:\d{2}\.\d{3}\s*-->\s*(?:\d{2}:)?\d{2}:\d{2}\.\d{3}/;
 const NUMBER_TOKEN_RE = /(?:(?<![A-Za-z0-9_.])-)?(?<![A-Za-z0-9_.]|[A-Za-z]-)\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[%×倍亿万千百]|[xXkKmMbB](?![A-Za-z_]))?/g;
 
 /**
- * Strip SRT/VTT cue indices, timestamp lines, and inline tags while preserving 1-based line numbers.
+ * Strip SRT/VTT/ASS cue indices, timestamp lines, and inline tags while preserving 1-based line numbers.
  * @param {string} text
  * @param {string} ext
- * @returns {{ lineNo: number, text: string }[]}
+ * @returns {{ lineNo: number, location?: string, text: string }[]}
  */
 export function extractTextLines(text, ext) {
   const lines = String(text).split(/\r?\n/);
@@ -38,21 +47,12 @@ export function extractTextLines(text, ext) {
     return out;
   }
 
+  if (lowerExt === '.ass' || lowerExt === '.ssa') {
+    return extractAssTextLines(text);
+  }
+
   if (lowerExt === '.json') {
-    try {
-      const parsed = JSON.parse(text);
-      const segments = Array.isArray(parsed)
-        ? parsed
-        : (Array.isArray(parsed?.segments) ? parsed.segments : (Array.isArray(parsed?.lines) ? parsed.lines : null));
-      if (segments) {
-        return segments
-          .map((seg, idx) => ({
-            lineNo: idx + 1,
-            text: typeof seg === 'string' ? seg : String(seg?.text ?? seg?.caption ?? seg?.content ?? ''),
-          }))
-          .filter((item) => item.text.trim().length > 0);
-      }
-    } catch { /* fall through to line scan */ }
+    return extractStructuredJsonLines(text);
   }
 
   return lines.map((l, idx) => ({ lineNo: idx + 1, text: l })).filter((item) => item.text.trim().length > 0);
@@ -290,20 +290,28 @@ export function verifyFactsAgainstFiles(factsPath, targetPaths) {
     }
     const ext = path.extname(filePath).toLowerCase();
     const content = readFileSync(filePath, 'utf8');
+    /** @type {Array<{ lineNo: number, location?: string, text: string }>} */
     let lines;
     if (JS_CODE_EXTS.has(ext)) {
       scannedCodeFiles.push(filePath);
       lines = extractJsxVisibleLines(content);
-    } else if (new Set(['.py', '.rs', '.go', '.java', '.cpp', '.c', '.rb', '.php']).has(ext)) {
+    } else if (HTML_CODE_EXTS.has(ext)) {
+      scannedCodeFiles.push(filePath);
+      lines = extractHtmlVisibleLines(content);
+    } else if (PY_CODE_EXTS.has(ext)) {
+      scannedCodeFiles.push(filePath);
+      lines = extractPythonManimLines(content);
+    } else if (UNSUPPORTED_CODE_EXTS.has(ext)) {
       uncheckedFiles.push({
         path: filePath,
-        reason: `Unsupported source code extension "${ext}" (only .tsx/.jsx/.ts/.js/.mjs/.cjs are scanned)`,
+        reason: `Unsupported source code extension "${ext}" (only .tsx/.jsx/.ts/.js/.mjs/.cjs/.html/.htm/.py are scanned)`,
       });
       continue;
     } else {
       lines = extractTextLines(content, ext);
     }
-    for (const { lineNo, text } of lines) {
+    for (const entry of lines) {
+      const { lineNo, text, location } = entry;
       for (const token of tokenizeNumbers(text)) {
         const { norm, numPart, canonicalNum, suffix } = parseNumToken(token);
         const matched = suffix !== ''
@@ -312,12 +320,12 @@ export function verifyFactsAgainstFiles(factsPath, targetPaths) {
         if (matched) {
           verified.push({ file: filePath, line: lineNo, token });
         } else {
-          const item = { file: filePath, line: lineNo, token, context: text.slice(0, 120) };
+          const item = { file: filePath, line: lineNo, ...(location ? { location } : {}), token, context: text.slice(0, 120) };
           unverified.push(item);
           findings.push({
             code: 'facts.unverified_number',
             at: null,
-            message: `Unverified number "${token}" at ${path.basename(filePath)}:${lineNo}`,
+            message: `Unverified number "${token}" at ${path.basename(filePath)}:${location || lineNo}`,
             detail: item,
           });
         }

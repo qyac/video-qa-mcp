@@ -1,6 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { analyzeMotionBuffer, analyzeSafeZones, FRAME_H, FRAME_W } from '../src/lib/motion-probes.mjs';
+import { analyzeMotionBuffer, analyzeSafeZones, FRAME_H, FRAME_W, PLATFORM_SAFE_ZONES, resolveSafeZoneProfile } from '../src/lib/motion-probes.mjs';
 import { estimateCircularPhase, extractBassOnsets, fitBeatGrid, parseScdetCuts, scoreBeatAlignment } from '../src/lib/rhythm-probe.mjs';
 import { assessExpectations, classifyMediaFindings, parseDetectIntervals, parseFrameRate, parseLoudnormJson } from '../src/lib/media-scan.mjs';
 
@@ -101,4 +101,12 @@ export async function run() {
   const intrudedOut = analyzeSafeZones(intrudedBuf, { profile: 'portrait' });
   assert.ok(intrudedOut.findings.some((f) => f.code === 'layout.safe_zone_intrusion'));
   assert.equal(intrudedOut.zones.bottom.intruded, true);
+
+  // 7. Platform safe-zone presets override mode='none' and check platform-specific regions
+  assert.ok(PLATFORM_SAFE_ZONES.tiktok && PLATFORM_SAFE_ZONES.youtube && PLATFORM_SAFE_ZONES.bilibili);
+  assert.equal(resolveSafeZoneProfile('none', 1080, 1920, 'tiktok'), 'tiktok');
+  const ytOut = analyzeSafeZones(intrudedBuf, { profile: 'youtube' });
+  assert.equal(ytOut.profile, 'youtube');
+  assert.equal(ytOut.zones.bottom.intruded, true);
+  assert.equal(ytOut.zones.bottom_right.intruded, true);
 }

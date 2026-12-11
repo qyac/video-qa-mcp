@@ -46,18 +46,20 @@ export async function run() {
       'utf8',
     );
     const pyPath = path.join(tmp, 'scene.py');
-    writeFileSync(pyPath, 'class Demo: pass\n', 'utf8');
+    writeFileSync(pyPath, 'class Demo(Scene):\n    def construct(self):\n        t = Text("0.6% rate", font_size=48)\n', 'utf8');
+    const rsPath = path.join(tmp, 'scene.rs');
+    writeFileSync(rsPath, 'fn main() {}\n', 'utf8');
 
-    const res = verifyFactsAgainstFiles(factsPath, [srtPath, tsxPath, pyPath]);
-    // SRT cue numbers (1, 2) and timestamps (00:00:03,500) + TSX style/props (1920, 1080, 150) must NOT trigger false positives!
-    assert.equal(res.verified_count, 5, '0.6%, 74, 10,000 (srt) + 70%, 10,000 (tsx) should all verify');
+    const res = verifyFactsAgainstFiles(factsPath, [srtPath, tsxPath, pyPath, rsPath]);
+    // SRT cue numbers (1, 2) and timestamps (00:00:03,500) + TSX/PY style/props (1920, 1080, 150, 48) must NOT trigger false positives!
+    assert.equal(res.verified_count, 6, '0.6%, 74, 10,000 (srt) + 0.6%, 10,000 (tsx) + 0.6% (py) should all verify');
     assert.equal(res.unverified_count, 2, '99% in srt and 99% in Chart.tsx caption should be flagged');
     assert.equal(res.unverified[0].token, '99%');
     assert.equal(res.unverified[0].line, 7);
-    assert.equal(res.scanned_code_files.length, 1);
-    assert.equal(res.scanned_code_files[0], tsxPath);
+    assert.equal(res.scanned_code_files.length, 2);
+    assert.deepEqual(res.scanned_code_files, [tsxPath, pyPath]);
     assert.equal(res.unchecked_files.length, 1);
-    assert.equal(res.unchecked_files[0].path, pyPath);
+    assert.equal(res.unchecked_files[0].path, rsPath);
 
     // Boundary & unit-aware checks: dates, hyphen ranges, IDs, word-initial m/b, and unit mismatch
     const edgeFacts = path.join(tmp, 'EDGE_FACTS.md');

@@ -75,6 +75,51 @@ export async function run() {
     const outroLoaded = loadAndAuditWaivers(scopedFile, [path.join(tmp, 'outro.mp4')]);
     assert.equal(introLoaded.audit.activeJudges.has('density.static_span'), true);
     assert.equal(outroLoaded.audit.activeJudges.has('density.static_span'), false);
+
+    // 7. Rule-scoped waivers: external.error/external.warn require non-empty rule (wildcard '*' forbidden)
+    assert.equal(
+      validateWaiver({ judge: 'external.error', guard: 'raea --despite', reason: 'Verified manually on screen' }).ok,
+      false,
+      'external.error without rule must fail validation',
+    );
+    assert.equal(
+      validateWaiver({ judge: 'external.warn', rule: '*', guard: 'all', reason: 'Trying to wildcard all rules' }).ok,
+      false,
+      'wildcard rule "*" must fail validation',
+    );
+    assert.equal(
+      validateWaiver({ judge: 'external.error', rule: 'text.contrast', guard: 'dark pill', reason: 'Stylized neon glow meets AA on inner stroke' }).ok,
+      true,
+    );
+
+    const ruleFile = path.join(tmp, 'rule-waivers.json');
+    await addWaiverEntry(ruleFile, {
+      judge: 'external.error',
+      rule: 'text.contrast',
+      guard: 'neon pill',
+      reason: 'Neon glow contrast verified on hero inner stroke.',
+    });
+    const loadedRule = loadAndAuditWaivers(ruleFile);
+    assert.equal(loadedRule.audit.activeJudges.has('external.error'), false, 'rule-scoped waiver must not enter blanket activeJudges');
+    const ruleSummary = applyWaiversAndSummarize(
+      [
+        { code: 'external.error', message: 'contrast', detail: { rule: 'text.contrast' } },
+        { code: 'external.error', message: 'overflow', detail: { rule: 'text.overflow' } },
+      ],
+      loadedRule.audit.activeJudges,
+      loadedRule.audit.activeRuleWaivers,
+    );
+    assert.equal(ruleSummary.tiers.reflex.waived, 1, 'only matching rule should be waived');
+    assert.equal(ruleSummary.tiers.reflex.active, 1, 'sibling rule must remain active');
+
+    // houseStyle counts rule-scoped waivers per judge:rule
+    const hsAudit = auditWaivers([
+      { judge: 'external.warn', rule: 'motion.jerk', guard: 'g1', reason: 'Specific reason one for motion jerk.' },
+      { judge: 'external.warn', rule: 'motion.jerk', guard: 'g2', reason: 'Specific reason two for motion jerk.' },
+      { judge: 'external.warn', rule: 'motion.jerk', guard: 'g3', reason: 'Specific reason three for motion jerk.' },
+    ]);
+    assert.equal(hsAudit.houseStyle.length, 1);
+    assert.equal(hsAudit.houseStyle[0].judge, 'external.warn:motion.jerk');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -8,6 +8,7 @@ import { assessExpectations, checkLoopSeamAsync, classifyMediaFindings, scanVide
 import { runRhythmProbeAsync } from './lib/rhythm-probe.mjs';
 import { verifyFactsAgainstFiles } from './lib/facts-probe.mjs';
 import { runCaptionsProbeAsync } from './lib/captions-probe.mjs';
+import { loadExternalReport } from './lib/external-reports.mjs';
 import { getBlindReviewStatus, prepareBlindReview, readBlindArtifactImages, verifyBlindReview } from './lib/blind-review.mjs';
 import { getPromptResult, PROMPTS } from './lib/prompts.mjs';
 
@@ -35,6 +36,8 @@ export const TOOLS = [
         max_area_share: { type: 'number', minimum: 0.05, maximum: 1, default: 0.33 },
         min_motion_cv: { type: 'number', minimum: 0, default: 0.3 },
         safe_zone: { type: 'string', enum: ['none', 'auto', 'portrait', 'landscape'], default: 'none' },
+        platform: { type: 'string', enum: ['none', 'tiktok', 'reels', 'shorts', 'youtube', 'bilibili'], default: 'none' },
+        external_report_path: { type: 'string' },
         waivers_path: { type: 'string' },
         strict: { type: 'boolean', default: false },
       },
@@ -42,7 +45,7 @@ export const TOOLS = [
   },
   {
     name: 'qa_rhythm',
-    description: 'Check cut-to-beat alignment using bass-onset beat grid reconstruction with least-squares refinement. Auto-detects hard cuts when cuts are omitted.',
+    description: 'Check cut-to-beat alignment using bass-onset beat grid reconstruction. Reads cuts, timeline_path, or auto-detects hard cuts.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -50,6 +53,7 @@ export const TOOLS = [
       properties: {
         media_path: { type: 'string' },
         cuts: { type: 'array', items: { type: 'number', minimum: 0 } },
+        timeline_path: { type: 'string' },
         bpm: { type: 'number', minimum: 20, maximum: 300 },
         tolerance_ms: { type: 'number', minimum: 1, default: 35 },
         waivers_path: { type: 'string' },
@@ -59,7 +63,7 @@ export const TOOLS = [
   },
   {
     name: 'qa_facts',
-    description: 'Verify numeric claims in SRT/VTT subtitles, transcripts, markdown, or JSX/TSX/JS/TS visible text against FACTS.md.',
+    description: 'Verify numeric claims in subtitles, transcripts, markdown, JSX/TSX, HTML, Manim .py, ASS, or render.json/inputProps against FACTS.md.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -74,7 +78,7 @@ export const TOOLS = [
   },
   {
     name: 'qa_captions',
-    description: 'Verify subtitle timing, reading speed (CPS), and speech-band voiceover alignment (silent cues & unsubtitled speech).',
+    description: 'Verify subtitle/word timing (SRT, VTT, ASS, Remotion/raea/HyperFrames/Whisper/Deepgram JSON), CPS, and speech-band voiceover alignment.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -83,6 +87,8 @@ export const TOOLS = [
         media_path: { type: 'string' },
         captions_path: { type: 'string' },
         min_unsubtitled_sec: { type: 'number', minimum: 0.5, default: 2.0 },
+        granularity: { type: 'string', enum: ['auto', 'cue', 'word'], default: 'auto' },
+        fps: { type: 'number', minimum: 1 },
         waivers_path: { type: 'string' },
         strict: { type: 'boolean', default: false },
       },
@@ -141,6 +147,7 @@ export async function runQaVideo(args) {
   const videoPath = path.resolve(args.video_path);
   const { scan, info, motion, safeZone } = await scanVideoFullAsync(videoPath, {
     safeZone: args.safe_zone ?? 'none',
+    platform: args.platform ?? 'none',
     motionOpts: {
       maxStaticSec: args.max_static_sec ?? 3.5,
       maxAreaShare: args.max_area_share ?? 0.33,
@@ -164,6 +171,11 @@ export async function runQaVideo(args) {
     }
   }
 
+  let externalReport = null;
+  if (args.external_report_path) {
+    externalReport = loadExternalReport(path.resolve(args.external_report_path));
+  }
+
   const { waiverState, waiverFindings } = collectWaiverContext(args.waivers_path, path.dirname(videoPath), [videoPath]);
 
   const allFindings = [
@@ -172,9 +184,14 @@ export async function runQaVideo(args) {
     ...(motion.findings ?? []),
     ...(safeZone?.findings ?? []),
     ...loopFindings,
+    ...(externalReport?.findings ?? []),
     ...waiverFindings,
   ];
-  const { findings, tiers } = applyWaiversAndSummarize(allFindings, waiverState.audit.activeJudges);
+  const { findings, tiers } = applyWaiversAndSummarize(
+    allFindings,
+    waiverState.audit.activeJudges,
+    waiverState.audit.activeRuleWaivers,
+  );
   const strict = Boolean(args.strict);
   const ok = isGatePassing(tiers, strict);
 
@@ -195,6 +212,7 @@ export async function runQaVideo(args) {
     motion: motion.metrics,
     safeZone,
     loop,
+    ...(externalReport ? { externalReport: { engine: externalReport.engine, path: externalReport.path, ok: externalReport.ok, summary: externalReport.summary } } : {}),
     tiers,
     findings,
   };
@@ -208,6 +226,7 @@ export async function dispatchToolCall(name, args = {}) {
       const mediaPath = path.resolve(args.media_path);
       const res = await runRhythmProbeAsync(mediaPath, {
         cuts: args.cuts,
+        ...(args.timeline_path ? { timelinePath: path.resolve(args.timeline_path) } : {}),
         bpm: args.bpm,
         toleranceMs: args.tolerance_ms ?? 35,
       });
@@ -215,6 +234,7 @@ export async function dispatchToolCall(name, args = {}) {
       const { findings, tiers } = applyWaiversAndSummarize(
         [...(res.findings ?? []), ...waiverFindings],
         waiverState.audit.activeJudges,
+        waiverState.audit.activeRuleWaivers,
       );
       const strict = Boolean(args.strict);
       if (res.status !== 'OK') {
@@ -230,6 +250,7 @@ export async function dispatchToolCall(name, args = {}) {
       const { findings, tiers } = applyWaiversAndSummarize(
         [...(res.findings ?? []), ...waiverFindings],
         waiverState.audit.activeJudges,
+        waiverState.audit.activeRuleWaivers,
       );
       const strict = args.strict ?? true;
       return { ok: isGatePassing(tiers, Boolean(strict)), strict: Boolean(strict), ...res, tiers, findings };
@@ -239,11 +260,14 @@ export async function dispatchToolCall(name, args = {}) {
       const captionsPath = path.resolve(args.captions_path);
       const res = await runCaptionsProbeAsync(mediaPath, captionsPath, {
         minUnsubtitledSec: args.min_unsubtitled_sec ?? 2.0,
+        granularity: args.granularity ?? 'auto',
+        ...(args.fps !== undefined ? { fps: Number(args.fps) } : {}),
       });
       const { waiverState, waiverFindings } = collectWaiverContext(args.waivers_path, path.dirname(captionsPath), [captionsPath, mediaPath]);
       const { findings, tiers } = applyWaiversAndSummarize(
         [...(res.findings ?? []), ...waiverFindings],
         waiverState.audit.activeJudges,
+        waiverState.audit.activeRuleWaivers,
       );
       const strict = Boolean(args.strict);
       return { ok: isGatePassing(tiers, strict), strict, ...res, tiers, findings };

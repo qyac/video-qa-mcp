@@ -1,0 +1,7 @@
+[
+  { "id": "w1", "text": "3.2x", "start": 0.1, "end": 0.45 },
+  { "id": "w2", "text": "faster", "start": 0.45, "end": 0.8 },
+  { "id": "w3", "text": "with", "start": 0.8, "end": 1.0 },
+  { "id": "w4", "text": "120ms", "start": 1.0, "end": 1.4 },
+  { "id": "w5", "text": "latency.", "start": 1.4, "end": 1.9 }
+]

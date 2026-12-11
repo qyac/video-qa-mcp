@@ -1,0 +1,17 @@
+{
+  "file": "main.raea",
+  "fps": 30,
+  "passed": ["text.truncation", "motion.bounds"],
+  "findings": [
+    {
+      "check": "text.contrast",
+      "level": "warn",
+      "about": [{ "name": "SubLabel", "key": "sub" }],
+      "frames": [30, 90],
+      "says": "Contrast ratio 4.1:1 is close to AA limit",
+      "measure": "4.1:1",
+      "fix": "Brighten label ink",
+      "by": "wcag-aa"
+    }
+  ]
+}
