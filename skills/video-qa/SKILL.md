@@ -11,10 +11,10 @@ Run deterministic signal checks and isolated blind review before delivering any 
 
 Never leave `expect_size`, `expect_fps`, or `expect_audio` as `NOT_CHECKED` when known from the brief:
 - **Landscape 16:9**: `1920x1080` | **Portrait 9:16**: `1080x1920`
-- Call `qa_video({ video_path, expect_size, expect_fps, expect_audio, strict: true })`.
+- Call `qa_video({ video_path, expect_size, expect_fps, expect_audio, safe_zone: "auto", strict: true })`.
 - If the cut has music/beats, call `qa_rhythm({ media_path, strict: true })` (auto-detects native-FPS hard cuts via `scdet` and fits bass onsets).
-- If a `FACTS.md` and subtitles/transcripts (`.srt`, `.vtt`, `.md`, `.txt`) exist, call `qa_facts({ facts_path, target_paths, strict: true })`.
-  - Note: `.tsx`/`.js` source files are reported as `unchecked_files`; export rendered captions or narration text to `.srt`/`.txt` before verifying.
+- If subtitles/captions exist, call `qa_captions({ media_path, captions_path, strict: true })` to verify timing, CPS, and voiceover speech alignment.
+- If a `FACTS.md` exists, call `qa_facts({ facts_path, target_paths, strict: true })` against `.srt`/`.vtt`/`.md`/`.txt` or `.tsx`/`.jsx`/`.ts`/`.js` (visible JSX text & copy keys are scanned; layout/CSS props are ignored).
 
 ## Step 2: Remediate Findings (or Justify Waivers)
 
@@ -26,9 +26,12 @@ Never leave `expect_size`, `expect_fps`, or `expect_audio` as `NOT_CHECKED` when
 | `density.sparse_windows` | `reflex` | Tighten dead 2s windows so pacing stays active relative to the video mean. |
 | `motion.crowded_area` | `reflex` | Keep simultaneous pixel changes <= 33% of frame area (avoid full-screen background animations behind foreground text). |
 | `motion.uniform_drift` | `reflex` | Replace constant linear camera drift (CV < 0.30) with eased beats, holds, and punctuated transitions. |
+| `layout.safe_zone_intrusion` | `reflex` | Move text/HUD elements out of portrait top 10% / bottom 20% / right 15% (or landscape 5–10% margins). |
 | `audio.silent` | `reflex` | Fix missing mix or muted track (`peak <= -60 dB`). |
 | `rhythm.off_beat` | `reflex` | Shift cut timestamps in `worstCuts` by `-offsetMs` onto `nearestBeatSec` (rounded to nearest frame). |
-| `facts.unverified_number` | `reflex` | Fix hallucinated number in captions/script OR add the verified source figure to `FACTS.md`. |
+| `captions.invalid_timing` | `floor` | **Never waivable.** Fix `end <= start` or out-of-order subtitle timestamps. |
+| `captions.silent_cue`, `captions.unsubtitled_speech`, `captions.overlap`, `captions.past_eof` | `reflex` | Re-align subtitle cue timestamps to voiceover speech bursts or add missing cues. |
+| `facts.unverified_number` | `reflex` | Fix hallucinated number in captions/script/JSX OR add the verified source figure to `FACTS.md`. |
 
 - **Waiver discipline**: Only waive `reflex` findings for intentional editorial choices (e.g., holding a complex equation). Every waiver in `.video-qa/waivers.json` must include `judge`, `guard` (verifiable evidence), `reason` (>= 12 unique chars—never reuse boilerplate), and optional `target`.
 

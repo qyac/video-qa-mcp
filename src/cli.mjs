@@ -17,6 +17,7 @@ const CLI_OPTIONS = {
   'expect-fps': { type: 'string' },
   'expect-duration': { type: 'string' },
   'expect-audio': { type: 'string' },
+  'safe-zone': { type: 'string' },
   waivers: { type: 'string' },
   cuts: { type: 'string' },
   bpm: { type: 'string' },
@@ -52,11 +53,14 @@ Usage:
   video-qa-mcp                          Start stdio MCP server (default)
   video-qa-mcp check <video.mp4>        Run technical + motion + density QA
     [--expect-size 1920x1080] [--expect-fps 60] [--expect-duration 15]
-    [--expect-audio required|none] [--loop] [--waivers <path>] [--strict] [--json]
+    [--expect-audio required|none] [--safe-zone none|auto|portrait|landscape]
+    [--loop] [--waivers <path>] [--strict] [--json]
   video-qa-mcp rhythm <media>           Check cut-to-beat alignment
     [--cuts 1.0,2.5,4.0] [--bpm 120] [--tol 35] [--waivers <path>] [--strict] [--json]
   video-qa-mcp facts <FACTS.md> <files...>
                                         Verify numeric claims against facts file [--waivers <path>] [--strict] [--json]
+  video-qa-mcp captions <media> <captions.srt|vtt>
+                                        Check subtitle timing & voiceover speech alignment [--waivers <path>] [--strict] [--json]
   video-qa-mcp blind prepare <video>    Prepare anonymous blind review pack [--audience "..."] [--work-dir <dir>] [--json]
   video-qa-mcp blind verify <requestId> Verify blind review & narrative checks --blind-report <json|@file> --checks <json|@file>
   video-qa-mcp blind status <requestId> Check blind review status [--work-dir <dir>] [--json]
@@ -107,6 +111,7 @@ export async function runCli(argv) {
         ...(values['expect-fps'] !== undefined ? { expect_fps: Number(values['expect-fps']) } : {}),
         ...(values['expect-duration'] !== undefined ? { expect_duration: Number(values['expect-duration']) } : {}),
         ...(values['expect-audio'] !== undefined ? { expect_audio: values['expect-audio'] } : {}),
+        ...(values['safe-zone'] !== undefined ? { safe_zone: values['safe-zone'] } : {}),
         check_loop: Boolean(values.loop),
         ...(values.waivers !== undefined ? { waivers_path: path.resolve(String(values.waivers)) } : {}),
         strict,
@@ -156,6 +161,26 @@ export async function runCli(argv) {
       if (asJson) console.log(JSON.stringify(res, null, 2));
       else {
         console.log(`${res.ok ? 'PASS' : 'FAIL'} facts: verified=${res.verified_count}, unverified=${res.unverified_count} (${res.tiers.reflex.waived} waived), unchecked_files=${res.unchecked_files.length}`);
+        for (const f of res.findings) console.log(`  [${f.tier}:${f.code}${f.waived ? ':waived' : ''}] ${f.message}`);
+      }
+      return res.ok ? 0 : 1;
+    }
+
+    if (cmd === 'captions') {
+      const [mediaPath, captionsPath] = positionals;
+      if (!mediaPath || !captionsPath) {
+        console.error('Usage: video-qa-mcp captions <media> <captions.srt|vtt>');
+        return 2;
+      }
+      const res = await dispatchToolCall('qa_captions', {
+        media_path: mediaPath,
+        captions_path: captionsPath,
+        ...(values.waivers !== undefined ? { waivers_path: path.resolve(String(values.waivers)) } : {}),
+        strict,
+      });
+      if (asJson) console.log(JSON.stringify(res, null, 2));
+      else {
+        console.log(`${res.ok ? 'PASS' : 'FAIL'} captions: cues=${res.cue_count}, max_cps=${res.max_weighted_cps}, silent=${res.silent_cues.length}, unsubtitled=${res.unsubtitled_spans.length}`);
         for (const f of res.findings) console.log(`  [${f.tier}:${f.code}${f.waived ? ':waived' : ''}] ${f.message}`);
       }
       return res.ok ? 0 : 1;

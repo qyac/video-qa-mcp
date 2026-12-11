@@ -1,7 +1,7 @@
 // @ts-check
 import { existsSync } from 'node:fs';
 import { ffmpegArgv, ffprobeArgv, runAsync, runSync, tryRun } from './proc.mjs';
-import { analyzeMotionBuffer, FRAME_H, FRAME_W, MOTION_FPS } from './motion-probes.mjs';
+import { analyzeMotionBuffer, analyzeSafeZones, FRAME_H, FRAME_W, MOTION_FPS, resolveSafeZoneProfile } from './motion-probes.mjs';
 
 export const LOUDNESS_TARGET = { i: -14, tp: -1.0, lra: 11 };
 export const MEDIA_SCAN_FILTER = 'blackdetect=d=0.25:pix_th=0.10,freezedetect=n=-50dB:d=1';
@@ -319,9 +319,9 @@ function parseVolumedetect(stderr) {
 
 /**
  * Single-pass async FFmpeg decode for qa_video: decode integrity, black/freeze,
- * 8fps 480x270 motion/density buffer, volumedetect, and EBU R128 loudnorm.
+ * 8fps 480x270 motion/density buffer, optional safe-zone check, volumedetect, and EBU R128 loudnorm.
  * @param {string} file
- * @param {{ decode?: boolean, loudness?: boolean, timeoutMs?: number, motionOpts?: Parameters<typeof analyzeMotionBuffer>[1] }} [opts]
+ * @param {{ decode?: boolean, loudness?: boolean, timeoutMs?: number, safeZone?: 'none'|'auto'|'portrait'|'landscape'|string, motionOpts?: Parameters<typeof analyzeMotionBuffer>[1] }} [opts]
  */
 export async function scanVideoFullAsync(file, opts = {}) {
   const info = await probeMediaInfoAsync(file);
@@ -334,6 +334,7 @@ export async function scanVideoFullAsync(file, opts = {}) {
   let audio = null;
   let loudness = null;
   let motion = { ok: false, metrics: null, findings: [] };
+  let safeZone = null;
 
   if (info.hasVideo || info.hasAudio) {
     const filterParts = [];
@@ -372,6 +373,10 @@ export async function scanVideoFullAsync(file, opts = {}) {
       freeze = close(parseDetectIntervals(r.stderr, 'freeze'));
       if (r.status === 0 && r.stdoutBuf.length > 0) {
         motion = analyzeMotionBuffer(r.stdoutBuf, opts.motionOpts);
+        const profile = resolveSafeZoneProfile(opts.safeZone, info.width, info.height);
+        if (profile) {
+          safeZone = analyzeSafeZones(r.stdoutBuf, { profile });
+        }
       }
     }
 
@@ -410,6 +415,7 @@ export async function scanVideoFullAsync(file, opts = {}) {
     },
     info,
     motion,
+    safeZone,
   };
 }
 

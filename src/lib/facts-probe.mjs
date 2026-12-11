@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-const SOURCE_CODE_EXTS = new Set(['.tsx', '.jsx', '.ts', '.js', '.mjs', '.cjs']);
+const JS_CODE_EXTS = new Set(['.tsx', '.jsx', '.ts', '.js', '.mjs', '.cjs']);
+const COPY_PROP_RE = /(?:text|caption|subtitle|title|headline|narration|voiceover|copy|body|stat|metric|claim)\s*:\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g;
 const SRT_TIME_RE = /^\s*\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/;
 const VTT_TIME_RE = /^\s*(?:\d{2}:)?\d{2}:\d{2}\.\d{3}\s*-->\s*(?:\d{2}:)?\d{2}:\d{2}\.\d{3}/;
 const NUMBER_TOKEN_RE = /(?:(?<![A-Za-z0-9_.])-)?(?<![A-Za-z0-9_.]|[A-Za-z]-)\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[%×倍亿万千百]|[xXkKmMbB](?![A-Za-z_]))?/g;
@@ -101,8 +102,169 @@ export function buildFactsNumberSet(factsText) {
 }
 
 /**
- * Verify numeric claims in subtitle/transcript/script files against a facts file.
- * Code files (.tsx/.jsx/.ts/.js) are intentionally skipped and listed in unchecked_files.
+ * Strip JS/TS block and line comments while preserving line count.
+ * @param {string} src
+ */
+function stripCommentsPreserveLines(src) {
+  let out = '';
+  let i = 0;
+  let quote = null;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < src.length) {
+        out += src[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        if (src[i] === '\n') out += '\n';
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Extract visible JSX text children and copy-key string literals from `.tsx`/`.jsx`/`.ts`/`.js`,
+ * ignoring CSS/layout numeric props (e.g. `style={{ width: 1920 }}`, `durationInFrames={150}`).
+ * @param {string} source
+ * @returns {{ lineNo: number, text: string }[]}
+ */
+export function extractJsxVisibleLines(source) {
+  const clean = stripCommentsPreserveLines(String(source ?? ''));
+  /** @type {Map<number, string[]>} */
+  const byLine = new Map();
+  const pushText = (lineNo, txt) => {
+    const t = String(txt).replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    if (!byLine.has(lineNo)) byLine.set(lineNo, []);
+    byLine.get(lineNo).push(t);
+  };
+
+  // Channel A: JSX text children between `>` and `<` (plus pure string literals in `{ "..." }`)
+  let lineNo = 1;
+  let inTag = false;
+  let inBraceDepth = 0;
+  let skipRawTag = false;
+  let textBuf = '';
+  let textStartLine = 1;
+
+  const flushTextBuf = () => {
+    if (textBuf.trim() && !skipRawTag) {
+      const parts = textBuf.split(/\n/);
+      for (let k = 0; k < parts.length; k++) {
+        pushText(textStartLine + k, parts[k]);
+      }
+    }
+    textBuf = '';
+  };
+
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (ch === '\n') lineNo++;
+
+    if (inTag) {
+      if (ch === '\'' || ch === '"' || ch === '`') {
+        const q = ch;
+        i++;
+        while (i < clean.length) {
+          if (clean[i] === '\n') lineNo++;
+          if (clean[i] === '\\') { i += 2; continue; }
+          if (clean[i] === q) break;
+          i++;
+        }
+        continue;
+      }
+      if (ch === '{') { inBraceDepth++; continue; }
+      if (ch === '}') { if (inBraceDepth > 0) inBraceDepth--; continue; }
+      if (ch === '>' && inBraceDepth === 0) {
+        inTag = false;
+        textStartLine = lineNo;
+      }
+      continue;
+    }
+
+    if (ch === '<') {
+      const rest = clean.slice(i + 1, i + 24);
+      if (/^\/?(?:[A-Za-z][A-Za-z0-9_.-]*|>)/.test(rest)) {
+        flushTextBuf();
+        const lower = rest.toLowerCase();
+        if (lower.startsWith('script') || lower.startsWith('style')) skipRawTag = true;
+        else if (lower.startsWith('/script') || lower.startsWith('/style')) skipRawTag = false;
+        inTag = true;
+        inBraceDepth = 0;
+        continue;
+      }
+    }
+
+    if (ch === '{') {
+      flushTextBuf();
+      let depth = 1;
+      let expr = '';
+      const exprLine = lineNo;
+      i++;
+      while (i < clean.length && depth > 0) {
+        const c = clean[i];
+        if (c === '\n') lineNo++;
+        if (c === '{') depth++;
+        else if (c === '}') { depth--; if (depth === 0) break; }
+        expr += c;
+        i++;
+      }
+      const strMatch = expr.trim().match(/^(['"`])((?:\\.|(?!\1)[^\\])*)\1$/);
+      if (strMatch && !skipRawTag) {
+        pushText(exprLine, strMatch[2].replace(/\$\{[^}]*\}/g, ' '));
+      }
+      textStartLine = lineNo;
+      continue;
+    }
+
+    if (!textBuf) textStartLine = lineNo;
+    textBuf += ch;
+  }
+  flushTextBuf();
+
+  // Channel B: copy property literals (`caption: "..."`, `text: "..."`, etc.)
+  const lines = clean.split(/\r?\n/);
+  for (let idx = 0; idx < lines.length; idx++) {
+    for (const m of lines[idx].matchAll(COPY_PROP_RE)) {
+      const val = m[2].replace(/\$\{[^}]*\}/g, ' ');
+      pushText(idx + 1, val);
+    }
+  }
+
+  return [...byLine.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([ln, parts]) => ({ lineNo: ln, text: parts.join(' ') }));
+}
+
+/**
+ * Verify numeric claims in subtitle/transcript/script/JSX files against a facts file.
+ * JS/TS/JSX/TSX files are scanned for visible text & copy properties; other source languages remain in unchecked_files.
  *
  * @param {string} factsPath
  * @param {string[]} targetPaths
@@ -117,6 +279,8 @@ export function verifyFactsAgainstFiles(factsPath, targetPaths) {
   const verified = [];
   const unverified = [];
   const uncheckedFiles = [];
+  /** @type {string[]} */
+  const scannedCodeFiles = [];
   const findings = [];
 
   for (const filePath of targetPaths) {
@@ -125,16 +289,20 @@ export function verifyFactsAgainstFiles(factsPath, targetPaths) {
       continue;
     }
     const ext = path.extname(filePath).toLowerCase();
-    if (SOURCE_CODE_EXTS.has(ext)) {
+    const content = readFileSync(filePath, 'utf8');
+    let lines;
+    if (JS_CODE_EXTS.has(ext)) {
+      scannedCodeFiles.push(filePath);
+      lines = extractJsxVisibleLines(content);
+    } else if (new Set(['.py', '.rs', '.go', '.java', '.cpp', '.c', '.rb', '.php']).has(ext)) {
       uncheckedFiles.push({
         path: filePath,
-        reason: 'Source code AST scanning is disabled in v0.1 to avoid layout/CSS numeric false positives',
+        reason: `Unsupported source code extension "${ext}" (only .tsx/.jsx/.ts/.js/.mjs/.cjs are scanned)`,
       });
       continue;
+    } else {
+      lines = extractTextLines(content, ext);
     }
-
-    const content = readFileSync(filePath, 'utf8');
-    const lines = extractTextLines(content, ext);
     for (const { lineNo, text } of lines) {
       for (const token of tokenizeNumbers(text)) {
         const { norm, numPart, canonicalNum, suffix } = parseNumToken(token);
@@ -163,6 +331,7 @@ export function verifyFactsAgainstFiles(factsPath, targetPaths) {
     verified_count: verified.length,
     unverified_count: unverified.length,
     unverified,
+    scanned_code_files: scannedCodeFiles,
     unchecked_files: uncheckedFiles,
     findings,
   };

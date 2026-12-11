@@ -1,7 +1,7 @@
 {
   "name": "video-qa-mcp",
   "displayName": "Video QA MCP",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Engine-agnostic video QA, beat alignment, fact-table verification, and two-stage isolated blind review for AI video agents.",
   "author": "suan-11",
   "homepage": "https://github.com/suan-11/video-qa-mcp",

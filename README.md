@@ -46,9 +46,10 @@ args = ["-y", "@suan-11/video-qa-mcp"]
 
 ### Standalone CLI (GitHub Actions / Local)
 ```sh
-npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required
+npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required --safe-zone auto
 npx @suan-11/video-qa-mcp rhythm --strict out.mp4
-npx @suan-11/video-qa-mcp facts FACTS.md captions.srt --waivers .video-qa/waivers.json --strict
+npx @suan-11/video-qa-mcp captions --strict out.mp4 captions.srt
+npx @suan-11/video-qa-mcp facts FACTS.md captions.srt src/Video.tsx --waivers .video-qa/waivers.json --strict
 npx @suan-11/video-qa-mcp blind prepare out.mp4
 npx @suan-11/video-qa-mcp blind verify <requestId> --blind-report @blind.json --checks @checks.json
 npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.static_span --guard "shot_2 holds formula" --reason "Narration explains equation for 4.2s" --target out.mp4
@@ -56,13 +57,14 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.s
 
 ---
 
-## 4 MCP Tools
+## 5 MCP Tools
 
 | Tool | Purpose | Key Output |
 |---|---|---|
-| `qa_video` | Single-pass FFmpeg decode check, black/freeze, event density, 1/3 area concurrency, C7 drift CV, EBU R128 loudness, expectation checks (`NOT_CHECKED` when omitted) | `{ ok, tiers: { floor, reflex, finish }, specs, motion, findings }` |
-| `qa_rhythm` | Low-pass bass onset beat grid + least-squares refinement; auto-detects hard cuts if omitted | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
-| `qa_facts` | Strips SRT/VTT cue numbers & timestamps, verifies numeric claims against `FACTS.md` (`.tsx`/`.js` reported as `unchecked_files`) | `{ ok, verified_count, unverified_count, unverified, unchecked_files }` |
+| `qa_video` | Single-pass FFmpeg decode check, black/freeze, event density, 1/3 area concurrency, C7 drift CV, EBU R128 loudness, optional `safe_zone` check, and expectation checks (`NOT_CHECKED` when omitted) | `{ ok, tiers: { floor, reflex, finish }, specs, motion, safeZone, findings }` |
+| `qa_rhythm` | Low-pass bass onset beat grid + least-squares refinement; auto-detects hard cuts via `scdet` if omitted | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
+| `qa_captions` | Subtitle timing, overlap, EOF, weighted CPS, and 300–3400Hz speech-band voiceover alignment | `{ ok, cue_count, max_weighted_cps, silent_cues, unsubtitled_spans, findings }` |
+| `qa_facts` | Strips SRT/VTT cue numbers & timestamps, extracts JSX/TSX visible text & copy keys (ignoring layout/CSS props), and verifies numeric claims against `FACTS.md` | `{ ok, verified_count, unverified_count, unverified, scanned_code_files, unchecked_files }` |
 | `review_blind` | `prepare` -> extracts `opening_0_3s.jpg` + `contact_sheet.jpg` + SHA-256; `verify` -> checks hash, seals `blind.json` & 4 narrative checks (`question`, `causality`, `mapping`, `conclusion`). Pass `include_images: true` on `prepare`/`status` to return base64 JPEG MCP image blocks. | `{ requestId, status, artifacts, blind_instructions }` |
 
 ## Agent Skill & MCP Prompts
@@ -73,9 +75,9 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.s
 
 ## Three-Tier Verdict Model & Waivers
 
-- **`floor`** (never waivable): `decode.corrupt`, `media.no_video`, `spec.*` mismatches, `waiver.invalid`
-- **`reflex`** (warns by default, fails under `--strict`, waivable in `.video-qa/waivers.json` with `judge + guard + reason >= 12 chars`): `black.mid_film`, `freeze.long_hold`, `audio.silent`, `density.static_span`, `density.sparse_windows`, `motion.crowded_area`, `motion.uniform_drift`, `rhythm.off_beat`, `facts.unverified_number`
-- **`finish`** (telemetry only): `black.fade_in`, `black.fade_out`, `audio.loudness_offset`, `audio.lra_wide`, `motion.crowded_blocks`, `loop.seam_gap`, `waiver.house_style`
+- **`floor`** (never waivable): `decode.corrupt`, `media.no_video`, `spec.*` mismatches, `waiver.invalid`, `captions.invalid_timing`
+- **`reflex`** (warns by default, fails under `--strict`, waivable in `.video-qa/waivers.json` with `judge + guard + reason >= 12 chars`): `black.mid_film`, `freeze.long_hold`, `audio.silent`, `density.static_span`, `density.sparse_windows`, `motion.crowded_area`, `motion.uniform_drift`, `layout.safe_zone_intrusion`, `rhythm.off_beat`, `facts.unverified_number`, `captions.past_eof`, `captions.overlap`, `captions.silent_cue`, `captions.unsubtitled_speech`
+- **`finish`** (telemetry only): `black.fade_in`, `black.fade_out`, `audio.loudness_offset`, `audio.lra_wide`, `motion.crowded_blocks`, `loop.seam_gap`, `captions.cps_too_high`, `waiver.house_style`
 
 ## Run Tests, Typecheck & Before/After Demo
 

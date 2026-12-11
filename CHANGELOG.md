@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+- **Platform safe-zone intrusion probe (`safe_zone` in `qa_video` & `--safe-zone` in CLI)**: Reuses the decoded `8fps 480x270` grayscale buffer (zero extra FFmpeg passes) to detect high-contrast foreground intrusion inside portrait (9:16) and landscape (16:9) UI hazard margins (`layout.safe_zone_intrusion`).
+- **Voiceover & caption alignment tool (`qa_captions` & CLI `captions`)**: Parses `.srt`/`.vtt` cues and compares timing, overlap, EOF overrun, weighted CPS, and `300Hz–3400Hz` speech-band audio energy (`captions.invalid_timing`, `captions.overlap`, `captions.past_eof`, `captions.silent_cue`, `captions.unsubtitled_speech`, `captions.cps_too_high`).
+- **JSX/TSX/JS/TS visible-text & copy-key fact scanning (`qa_facts`)**: Zero-dependency state-machine scanner extracts visible JSX text children and copy properties (`caption`, `text`, `title`, `narration`, etc.) while ignoring CSS/layout props (`style={{ width: 1920 }}`, `durationInFrames={150}`) and comments, recording scanned files in `scanned_code_files`.
+
 ## 0.1.1
 
 ### Fixed & Improved

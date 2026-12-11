@@ -1,6 +1,6 @@
 // @ts-check
 import assert from 'node:assert/strict';
-import { analyzeMotionBuffer, FRAME_H, FRAME_W } from '../src/lib/motion-probes.mjs';
+import { analyzeMotionBuffer, analyzeSafeZones, FRAME_H, FRAME_W } from '../src/lib/motion-probes.mjs';
 import { estimateCircularPhase, extractBassOnsets, fitBeatGrid, parseScdetCuts, scoreBeatAlignment } from '../src/lib/rhythm-probe.mjs';
 import { assessExpectations, classifyMediaFindings, parseDetectIntervals, parseFrameRate, parseLoudnormJson } from '../src/lib/media-scan.mjs';
 
@@ -82,4 +82,23 @@ export async function run() {
 
   const phase = estimateCircularPhase([0.02, 0.5, 1.0, 1.5, 2.0, 2.5], 0.5);
   assert.ok(phase < 0.03 || phase > 0.47, `Expected circular phase near 0, got ${phase}`);
+
+  // 7. Safe-zone probe: portrait 9:16 clean vs bottom 20% intrusion
+  const cleanPortrait = analyzeSafeZones(staticBuf, { profile: 'portrait' });
+  assert.equal(cleanPortrait.findings.length, 0);
+
+  const intrudedBuf = new Uint8Array(24 * fs);
+  intrudedBuf.fill(20);
+  // Draw high-contrast striped bar in bottom 15% of frame (y >= 0.85 * FRAME_H)
+  for (let f = 0; f < 24; f++) {
+    const base = f * fs;
+    for (let y = Math.round(0.85 * FRAME_H); y < FRAME_H; y++) {
+      for (let x = 0; x < FRAME_W; x++) {
+        intrudedBuf[base + y * FRAME_W + x] = x % 2 === 0 ? 240 : 20;
+      }
+    }
+  }
+  const intrudedOut = analyzeSafeZones(intrudedBuf, { profile: 'portrait' });
+  assert.ok(intrudedOut.findings.some((f) => f.code === 'layout.safe_zone_intrusion'));
+  assert.equal(intrudedOut.zones.bottom.intruded, true);
 }

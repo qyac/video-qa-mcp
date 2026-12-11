@@ -2,6 +2,7 @@
 import { run as runTiers } from './unit-tiers-waivers.test.mjs';
 import { run as runProbes } from './unit-probes.test.mjs';
 import { run as runFacts } from './unit-facts.test.mjs';
+import { run as runCaptions } from './unit-captions.test.mjs';
 import { run as runE2e } from './e2e-mcp-cli.test.mjs';
 
 /** @type {Array<[string, () => Promise<void>]>} */
@@ -9,6 +10,7 @@ const suites = [
   ['unit-tiers-waivers', runTiers],
   ['unit-probes', runProbes],
   ['unit-facts', runFacts],
+  ['unit-captions', runCaptions],
   ['e2e-mcp-cli', runE2e],
 ];
 

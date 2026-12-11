@@ -167,6 +167,21 @@ export async function run() {
     assert.equal(cliSkill.status, 0, `CLI skill failed: ${cliSkill.stderr}`);
     assert.ok(cliSkill.stdout.includes('name: video-qa'), 'CLI skill must output bundled SKILL.md');
 
+    // 3d. CLI captions aligned vs silent cue
+    const alignedSrt = path.join(tmp, 'aligned.srt');
+    writeFileSync(alignedSrt, '1\n00:00:00,100 --> 00:00:03,800\nAligned beats.\n', 'utf8');
+    const cliCapPass = runSync([process.execPath, BIN, 'captions', '--strict', '--json', goodVideo, alignedSrt]);
+    assert.equal(cliCapPass.status, 0, `Aligned captions failed: ${cliCapPass.stdout}`);
+
+    const silentCapSrt = path.join(tmp, 'silent-cap.srt');
+    writeFileSync(silentCapSrt, '1\n00:00:01,500 --> 00:00:02,500\nMuted speech.\n', 'utf8');
+    const cliCapFail = runSync([process.execPath, BIN, 'captions', '--strict', '--json', badVideo, silentCapSrt]);
+    assert.equal(cliCapFail.status, 1, 'Silent cue under --strict must exit 1');
+
+    // 3e. CLI check with --safe-zone portrait on clean goodVideo
+    const cliSafeClean = runSync([process.execPath, BIN, 'check', '--safe-zone', 'portrait', '--strict', '--json', goodVideo]);
+    assert.equal(cliSafeClean.status, 0, `Clean portrait safe-zone check failed: ${cliSafeClean.stdout}`);
+
     // 4. Full stdio MCP session (initialize -> tools/list -> prompts -> all 4 tools + include_images)
     const mcp = await runStdioMcpSession([
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
@@ -225,7 +240,7 @@ export async function run() {
     assert.equal(mcp.lines.length, 11);
     const byId = (id) => mcp.lines.find((l) => l.id === id);
     assert.ok(byId(1).result.capabilities.prompts, 'initialize must advertise prompts capability');
-    assert.equal(byId(2).result.tools.length, 4);
+    assert.equal(byId(2).result.tools.length, 5);
     assert.equal(byId(8).result.prompts.length, 2);
     assert.ok(byId(9).result.messages[0].content.text.includes('320x180'));
     assert.ok(byId(10).result.messages[0].content.text.includes('include_images: true'));

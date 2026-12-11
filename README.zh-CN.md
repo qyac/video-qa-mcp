@@ -46,9 +46,10 @@ args = ["-y", "@suan-11/video-qa-mcp"]
 
 ### 独立 CLI（CI / 本地脚本）
 ```sh
-npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required
+npx @suan-11/video-qa-mcp check --strict out.mp4 --expect-size 1920x1080 --expect-fps 60 --expect-audio required --safe-zone auto
 npx @suan-11/video-qa-mcp rhythm --strict out.mp4
-npx @suan-11/video-qa-mcp facts FACTS.md captions.srt --waivers .video-qa/waivers.json --strict
+npx @suan-11/video-qa-mcp captions --strict out.mp4 captions.srt
+npx @suan-11/video-qa-mcp facts FACTS.md captions.srt src/Video.tsx --waivers .video-qa/waivers.json --strict
 npx @suan-11/video-qa-mcp blind prepare out.mp4
 npx @suan-11/video-qa-mcp blind verify <requestId> --blind-report @blind.json --checks @checks.json
 npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.static_span --guard "shot_2 holds formula" --reason "Narration explains equation for 4.2s" --target out.mp4
@@ -56,13 +57,14 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge density.s
 
 ---
 
-## 4 个 MCP 工具
+## 5 个 MCP 工具
 
 | 工具 | 核心功能 | 主要输出 |
 |---|---|---|
-| `qa_video` | 单次 `ffmpeg` 解码体检、黑场/静帧、事件密度、1/3 并发面积、匀速漂移 CV、EBU R128 响度、期望规格核对（未传标 `NOT_CHECKED`） | `{ ok, tiers: { floor, reflex, finish }, specs, motion, findings }` |
-| `qa_rhythm` | 低频起音节拍网格 + 最小二乘精修；未传 `cuts` 且有视频流时自动提取硬切点 | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
-| `qa_facts` | 剥离 SRT/VTT 序号与时间轴后提取数值，对比 `FACTS.md`（`.tsx`/`.js` 源码列入 `unchecked_files`） | `{ ok, verified_count, unverified_count, unverified, unchecked_files }` |
+| `qa_video` | 单次 `ffmpeg` 解码体检、黑场/静帧、事件密度、1/3 并发面积、匀速漂移 CV、EBU R128 响度、可选 `safe_zone` 平台安全区遮挡检测与期望规格核对（未传标 `NOT_CHECKED`） | `{ ok, tiers: { floor, reflex, finish }, specs, motion, safeZone, findings }` |
+| `qa_rhythm` | 低频起音节拍网格 + 最小二乘精修；未传 `cuts` 且有视频流时通过 `scdet` 自动提取硬切点 | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
+| `qa_captions` | 字幕时间轴合法性、重叠、越界、加权 CPS 语速与 300–3400Hz 语音频带对齐（检出有字无声 / 有声无字） | `{ ok, cue_count, max_weighted_cps, silent_cues, unsubtitled_spans, findings }` |
+| `qa_facts` | 剥离 SRT/VTT 序号与时间轴、提取 `.tsx`/`.jsx`/`.ts`/`.js` 可见文案与文案字段（自动忽略布局/CSS 数值）对比 `FACTS.md` | `{ ok, verified_count, unverified_count, unverified, scanned_code_files, unchecked_files }` |
 | `review_blind` | `prepare` 抽首 3 秒横条 `opening_0_3s.jpg` + 12 宫格 `contact_sheet.jpg` 并算 SHA-256；`verify` 验哈希防篡改并封存 `blind.json` 与叙事四问 `result.json`（`prepare`/`status` 传 `include_images: true` 可附带 Base64 JPEG 图片块） | `{ requestId, status, artifacts, blind_instructions }` |
 
 ## Agent Skill 与 MCP Prompts

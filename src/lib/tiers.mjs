@@ -28,6 +28,7 @@ export const FINDING_CODES = {
   'spec.audio_mismatch': { tier: 'floor', summary: 'Audio stream presence differs from expected audio spec' },
   'spec.invalid_expectation': { tier: 'floor', summary: 'Invalid expectation parameter format' },
   'waiver.invalid': { tier: 'floor', summary: 'Waiver entry is malformed or cites an unknown judge' },
+  'captions.invalid_timing': { tier: 'floor', summary: 'Subtitle cue has invalid time range or out-of-order timestamps' },
 
   // Reflex
   'black.mid_film': { tier: 'reflex', summary: 'Mid-video black flash or blank segment detected' },
@@ -37,8 +38,13 @@ export const FINDING_CODES = {
   'density.sparse_windows': { tier: 'reflex', summary: 'Too many low-motion 2s windows relative to video mean' },
   'motion.crowded_area': { tier: 'reflex', summary: 'Median changed screen area exceeds 1/3 rule' },
   'motion.uniform_drift': { tier: 'reflex', summary: 'Frame-diff CV too low (uniform drift without punctuation)' },
+  'layout.safe_zone_intrusion': { tier: 'reflex', summary: 'High-contrast foreground content intrudes into platform UI safe-zone margin' },
   'rhythm.off_beat': { tier: 'reflex', summary: 'Cuts drift outside beat tolerance' },
   'facts.unverified_number': { tier: 'reflex', summary: 'Numeric claim not found in facts file' },
+  'captions.past_eof': { tier: 'reflex', summary: 'Subtitle cue extends beyond media duration' },
+  'captions.overlap': { tier: 'reflex', summary: 'Adjacent subtitle cues overlap in time' },
+  'captions.silent_cue': { tier: 'reflex', summary: 'Subtitle cue spans silent speech-band audio' },
+  'captions.unsubtitled_speech': { tier: 'reflex', summary: 'Sustained speech-band audio occurs without covering subtitle cue' },
   'waiver.reused_reason': { tier: 'reflex', summary: 'Boilerplate waiver reason reused verbatim' },
 
   // Finish
@@ -50,6 +56,7 @@ export const FINDING_CODES = {
   'audio.hot_peak': { tier: 'finish', summary: 'Audio peak near 0 dBFS clipping ceiling' },
   'motion.crowded_blocks': { tier: 'finish', summary: 'Median simultaneous moving clusters exceeds threshold' },
   'loop.seam_gap': { tier: 'finish', summary: 'Loop seam first/last frame difference exceeds threshold' },
+  'captions.cps_too_high': { tier: 'finish', summary: 'Subtitle reading speed exceeds comfortable chars/sec or cue flashes too briefly' },
   'waiver.house_style': { tier: 'finish', summary: 'Same judge waived >= 3 times (promote to house style)' },
 };
 

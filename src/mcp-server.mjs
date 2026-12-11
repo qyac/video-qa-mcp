@@ -7,6 +7,7 @@ import { loadAndAuditWaivers } from './lib/waivers.mjs';
 import { assessExpectations, checkLoopSeamAsync, classifyMediaFindings, scanVideoFullAsync } from './lib/media-scan.mjs';
 import { runRhythmProbeAsync } from './lib/rhythm-probe.mjs';
 import { verifyFactsAgainstFiles } from './lib/facts-probe.mjs';
+import { runCaptionsProbeAsync } from './lib/captions-probe.mjs';
 import { getBlindReviewStatus, prepareBlindReview, readBlindArtifactImages, verifyBlindReview } from './lib/blind-review.mjs';
 import { getPromptResult, PROMPTS } from './lib/prompts.mjs';
 
@@ -33,6 +34,7 @@ export const TOOLS = [
         max_static_sec: { type: 'number', minimum: 0.5, default: 3.5 },
         max_area_share: { type: 'number', minimum: 0.05, maximum: 1, default: 0.33 },
         min_motion_cv: { type: 'number', minimum: 0, default: 0.3 },
+        safe_zone: { type: 'string', enum: ['none', 'auto', 'portrait', 'landscape'], default: 'none' },
         waivers_path: { type: 'string' },
         strict: { type: 'boolean', default: false },
       },
@@ -57,7 +59,7 @@ export const TOOLS = [
   },
   {
     name: 'qa_facts',
-    description: 'Verify numeric claims in SRT/VTT subtitles, transcripts, or markdown against FACTS.md. Source code (.tsx/.js) is listed as unchecked_files.',
+    description: 'Verify numeric claims in SRT/VTT subtitles, transcripts, markdown, or JSX/TSX/JS/TS visible text against FACTS.md.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -67,6 +69,22 @@ export const TOOLS = [
         target_paths: { type: 'array', minItems: 1, items: { type: 'string' } },
         waivers_path: { type: 'string' },
         strict: { type: 'boolean', default: true },
+      },
+    },
+  },
+  {
+    name: 'qa_captions',
+    description: 'Verify subtitle timing, reading speed (CPS), and speech-band voiceover alignment (silent cues & unsubtitled speech).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['media_path', 'captions_path'],
+      properties: {
+        media_path: { type: 'string' },
+        captions_path: { type: 'string' },
+        min_unsubtitled_sec: { type: 'number', minimum: 0.5, default: 2.0 },
+        waivers_path: { type: 'string' },
+        strict: { type: 'boolean', default: false },
       },
     },
   },
@@ -121,7 +139,8 @@ function collectWaiverContext(waiversPath, fallbackDir, targetPaths) {
 
 export async function runQaVideo(args) {
   const videoPath = path.resolve(args.video_path);
-  const { scan, info, motion } = await scanVideoFullAsync(videoPath, {
+  const { scan, info, motion, safeZone } = await scanVideoFullAsync(videoPath, {
+    safeZone: args.safe_zone ?? 'none',
     motionOpts: {
       maxStaticSec: args.max_static_sec ?? 3.5,
       maxAreaShare: args.max_area_share ?? 0.33,
@@ -151,6 +170,7 @@ export async function runQaVideo(args) {
     ...mediaFindings,
     ...exp.findings,
     ...(motion.findings ?? []),
+    ...(safeZone?.findings ?? []),
     ...loopFindings,
     ...waiverFindings,
   ];
@@ -173,6 +193,7 @@ export async function runQaVideo(args) {
     },
     specs: exp.specs,
     motion: motion.metrics,
+    safeZone,
     loop,
     tiers,
     findings,
@@ -212,6 +233,20 @@ export async function dispatchToolCall(name, args = {}) {
       );
       const strict = args.strict ?? true;
       return { ok: isGatePassing(tiers, Boolean(strict)), strict: Boolean(strict), ...res, tiers, findings };
+    }
+    case 'qa_captions': {
+      const mediaPath = path.resolve(args.media_path);
+      const captionsPath = path.resolve(args.captions_path);
+      const res = await runCaptionsProbeAsync(mediaPath, captionsPath, {
+        minUnsubtitledSec: args.min_unsubtitled_sec ?? 2.0,
+      });
+      const { waiverState, waiverFindings } = collectWaiverContext(args.waivers_path, path.dirname(captionsPath), [captionsPath, mediaPath]);
+      const { findings, tiers } = applyWaiversAndSummarize(
+        [...(res.findings ?? []), ...waiverFindings],
+        waiverState.audit.activeJudges,
+      );
+      const strict = Boolean(args.strict);
+      return { ok: isGatePassing(tiers, strict), strict, ...res, tiers, findings };
     }
     case 'review_blind': {
       if (args.action === 'prepare') return prepareBlindReview(args);

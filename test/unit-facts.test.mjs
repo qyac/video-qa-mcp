@@ -32,16 +32,32 @@ export async function run() {
     );
 
     const tsxPath = path.join(tmp, 'Chart.tsx');
-    writeFileSync(tsxPath, 'export const Chart = () => <div style={{ width: 1920 }} />;', 'utf8');
+    writeFileSync(
+      tsxPath,
+      [
+        'export const Chart = () => (',
+        '  <div style={{ width: 1920, height: 1080 }} durationInFrames={150}>',
+        '    <h1>0.6% base rate</h1>',
+        '    <p>{"Across 10,000 trials"}</p>',
+        '  </div>',
+        ');',
+        'export const meta = { caption: "99% faster!" };',
+      ].join('\n'),
+      'utf8',
+    );
+    const pyPath = path.join(tmp, 'scene.py');
+    writeFileSync(pyPath, 'class Demo: pass\n', 'utf8');
 
-    const res = verifyFactsAgainstFiles(factsPath, [srtPath, tsxPath]);
-    // SRT cue numbers (1, 2) and timestamps (00:00:03,500) must NOT trigger false positives!
-    assert.equal(res.verified_count, 3, '0.6%, 74, and 10,000 should all verify');
-    assert.equal(res.unverified_count, 1, 'Only 99% should be flagged');
+    const res = verifyFactsAgainstFiles(factsPath, [srtPath, tsxPath, pyPath]);
+    // SRT cue numbers (1, 2) and timestamps (00:00:03,500) + TSX style/props (1920, 1080, 150) must NOT trigger false positives!
+    assert.equal(res.verified_count, 5, '0.6%, 74, 10,000 (srt) + 70%, 10,000 (tsx) should all verify');
+    assert.equal(res.unverified_count, 2, '99% in srt and 99% in Chart.tsx caption should be flagged');
     assert.equal(res.unverified[0].token, '99%');
     assert.equal(res.unverified[0].line, 7);
+    assert.equal(res.scanned_code_files.length, 1);
+    assert.equal(res.scanned_code_files[0], tsxPath);
     assert.equal(res.unchecked_files.length, 1);
-    assert.equal(res.unchecked_files[0].path, tsxPath);
+    assert.equal(res.unchecked_files[0].path, pyPath);
 
     // Boundary & unit-aware checks: dates, hyphen ranges, IDs, word-initial m/b, and unit mismatch
     const edgeFacts = path.join(tmp, 'EDGE_FACTS.md');

@@ -231,6 +231,129 @@ export function analyzeMotionBuffer(rawGray, opts = {}) {
 }
 
 /**
+ * Resolve effective safe-zone profile from mode and video dimensions.
+ * @param {'none'|'auto'|'portrait'|'landscape'|string|undefined} mode
+ * @param {number|null|undefined} width
+ * @param {number|null|undefined} height
+ * @returns {'portrait'|'landscape'|null}
+ */
+export function resolveSafeZoneProfile(mode, width, height) {
+  if (!mode || mode === 'none') return null;
+  if (mode === 'portrait' || mode === 'landscape') return mode;
+  if (mode === 'auto') {
+    return Number(height) > Number(width) ? 'portrait' : 'landscape';
+  }
+  return null;
+}
+
+/**
+ * Detect high-contrast foreground edge intrusion inside platform UI safe-zone margins
+ * using the already-decoded grayscale frame buffer (zero extra FFmpeg passes).
+ * @param {Uint8Array} rawGray
+ * @param {{ w?: number, h?: number, fps?: number, profile?: 'portrait'|'landscape', edgeThresh?: number, maxEdgeShare?: number }} [opts]
+ */
+export function analyzeSafeZones(rawGray, opts = {}) {
+  const w = opts.w ?? FRAME_W;
+  const h = opts.h ?? FRAME_H;
+  const fps = opts.fps ?? MOTION_FPS;
+  const profile = opts.profile ?? 'portrait';
+  const edgeThresh = opts.edgeThresh ?? 45;
+  const maxEdgeShare = opts.maxEdgeShare ?? 0.035;
+
+  const frameSize = w * h;
+  const n = Math.floor(rawGray.length / frameSize);
+  if (n < 1) {
+    return {
+      profile,
+      checked: false,
+      reason: 'INSUFFICIENT_FRAMES',
+      zones: /** @type {Record<string, { intrudedFrames: number, sampledFrames: number, peakEdgeShare: number, worstAtSec: number|null, intruded: boolean }>} */ ({}),
+      findings: [],
+    };
+  }
+
+  /** @type {Record<string, { x0: number, y0: number, x1: number, y1: number }>} */
+  const zoneDefs = profile === 'portrait'
+    ? {
+        top: { x0: 0, y0: 0, x1: w, y1: Math.round(0.10 * h) },
+        bottom: { x0: 0, y0: Math.round(0.80 * h), x1: w, y1: h },
+        right: { x0: Math.round(0.85 * w), y0: Math.round(0.45 * h), x1: w, y1: Math.round(0.85 * h) },
+      }
+    : {
+        top: { x0: 0, y0: 0, x1: w, y1: Math.round(0.05 * h) },
+        bottom: { x0: 0, y0: Math.round(0.90 * h), x1: w, y1: h },
+        left: { x0: 0, y0: Math.round(0.05 * h), x1: Math.round(0.05 * w), y1: Math.round(0.90 * h) },
+        right: { x0: Math.round(0.95 * w), y0: Math.round(0.05 * h), x1: w, y1: Math.round(0.90 * h) },
+      };
+
+  const stride = Math.max(1, Math.round(fps));
+  /** @type {Record<string, { intrudedFrames: number, peakShare: number, worstAtSec: number|null }>} */
+  const stats = {};
+  for (const name of Object.keys(zoneDefs)) {
+    stats[name] = { intrudedFrames: 0, peakShare: 0, worstAtSec: null };
+  }
+
+  let sampled = 0;
+  for (let i = 0; i < n; i += stride) {
+    sampled++;
+    const base = i * frameSize;
+    const tSec = Number((i / fps).toFixed(2));
+    for (const [name, z] of Object.entries(zoneDefs)) {
+      const xStart = Math.max(1, z.x0);
+      const yStart = Math.max(1, z.y0);
+      const xEnd = Math.min(w, z.x1);
+      const yEnd = Math.min(h, z.y1);
+      let edges = 0;
+      let total = 0;
+      for (let y = yStart; y < yEnd; y++) {
+        const row = base + y * w;
+        const prevRow = base + (y - 1) * w;
+        for (let x = xStart; x < xEnd; x++) {
+          const cur = rawGray[row + x];
+          const dx = Math.abs(cur - rawGray[row + x - 1]);
+          const dy = Math.abs(cur - rawGray[prevRow + x]);
+          if (dx >= edgeThresh || dy >= edgeThresh) edges++;
+          total++;
+        }
+      }
+      const share = total > 0 ? edges / total : 0;
+      const st = stats[name];
+      if (share > st.peakShare) {
+        st.peakShare = Number(share.toFixed(4));
+        st.worstAtSec = tSec;
+      }
+      if (share >= maxEdgeShare) {
+        st.intrudedFrames++;
+      }
+    }
+  }
+
+  const minFrames = sampled <= 3 ? 1 : 2;
+  /** @type {Record<string, { intrudedFrames: number, sampledFrames: number, peakEdgeShare: number, worstAtSec: number|null, intruded: boolean }>} */
+  const zones = {};
+  const findings = [];
+  for (const [name, st] of Object.entries(stats)) {
+    const intruded = st.intrudedFrames >= minFrames && st.intrudedFrames / Math.max(1, sampled) >= 0.25;
+    zones[name] = {
+      intrudedFrames: st.intrudedFrames,
+      sampledFrames: sampled,
+      peakEdgeShare: st.peakShare,
+      worstAtSec: st.worstAtSec,
+      intruded,
+    };
+    if (intruded) {
+      findings.push({
+        code: 'layout.safe_zone_intrusion',
+        at: st.worstAtSec,
+        message: `${profile} safe-zone "${name}" margin edge density ${Math.round(st.peakShare * 1000) / 10}% >= ${Math.round(maxEdgeShare * 1000) / 10}% (${st.intrudedFrames}/${sampled} sampled frames)`,
+      });
+    }
+  }
+
+  return { profile, checked: true, sampledFrames: sampled, zones, findings };
+}
+
+/**
  * Decode a video once at 8fps 480x270 gray and run all motion/density probes.
  * @param {string} file
  * @param {Parameters<typeof analyzeMotionBuffer>[1]} [opts]
