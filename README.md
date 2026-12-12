@@ -85,7 +85,7 @@ node ../video-qa-mcp/bin/video-qa-mcp.mjs gate out/example-config-only/example-c
 
 ## Standalone scoring
 
-Score a rendered video or recalculate an existing ai-anim `attention.json` using the original `bit` and `aigen` attention profiles, focus quality, complexity, and repetition formulas.
+Score a rendered video or recalculate an existing ai-anim `attention.json` using the original `bit` and `aigen` attention profiles, focus quality, focus dynamics, complexity, and repetition formulas.
 
 ```sh
 node bin/video-qa-mcp.mjs score render.mp4 --events rhythm.json --profile bit --json
@@ -98,7 +98,7 @@ Video scoring samples frames with FFmpeg and compares motion over a 0.15-second 
 
 | Tool | Purpose | Key Output |
 |---|---|---|
-| `qa_score` | Run standalone scoring on a video or sampled attention JSON | `{ ok, rhythmScore, focus, complexity, repetition }` |
+| `qa_score` | Run standalone scoring on a video or sampled attention JSON | `{ ok, rhythmScore, focus, focusDynamics, complexity, repetition }` |
 | `qa_video` | Single-pass FFmpeg decode check, black/freeze, event density, 1/3 area concurrency, C7 drift CV, EBU R128 loudness, optional `safe_zone` check, and expectation checks (`NOT_CHECKED` when omitted) | `{ ok, tiers: { floor, reflex, finish }, specs, motion, safeZone, findings }` |
 | `qa_rhythm` | Low-pass bass onset beat grid + least-squares refinement; auto-detects hard cuts via `scdet` if omitted | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
 | `qa_captions` | Subtitle timing, overlap, EOF, weighted CPS, and 300–3400Hz speech-band voiceover alignment | `{ ok, cue_count, max_weighted_cps, silent_cues, unsubtitled_spans, findings }` |

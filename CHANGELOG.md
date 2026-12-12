@@ -4,6 +4,7 @@
 
 - Import ai-anim engine checks through `--external-report` and MCP `external_report_path`, including source verdicts, rule tiers, audited waivers, and skipped coverage.
 - Run the original ai-anim attention-rhythm, focus, complexity, and repetition scores using `score` or MCP `qa_score`, with direct video sampling or existing attention JSON.
+- Include the original dynamic focus score and preserve the extracted attention-rhythm and complexity regression suites.
 
 ## 0.3.0
 

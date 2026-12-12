@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { measureAttention } from './attention-pixels.mjs';
 import { attentionStrictExitCode, evaluateAttentionRhythm } from './attention-rhythm.mjs';
+import { evaluateFocusDynamics } from './focus-dynamics.mjs';
 import { evaluateFocusQuality } from './focus-quality.mjs';
 import { probeMediaInfoAsync } from './media-scan.mjs';
 import { ffmpegArgv, spawnCommand } from './proc.mjs';
@@ -93,11 +94,11 @@ async function measureVideo(file, events, profile) {
         if (t < duration && (frameIndex % SAMPLE_STRIDE === 0 || boundaryFrames.has(frameIndex))) {
           while (eventIndex < events.length && t >= events[eventIndex].end) eventIndex++;
           const event = events[eventIndex];
-          const focus = event && t >= event.start ? event.focus : null;
+          const active = event && t >= event.start ? event : null;
           const previous = frameIndex >= LOOKBACK_FRAMES ? readFrame(frameIndex - LOOKBACK_FRAMES) : null;
-          const m = measureAttention(readFrame(frameIndex), { previous, focus });
+          const m = measureAttention(readFrame(frameIndex), { previous, focus: active?.focus ?? null });
           samples.push({ t, strength: m.strength, concentration: m.concentration,
-            hotspot: m.hotspot, focus: m.focus, focusShare: m.focusShare });
+            role: active?.role ?? null, hotspot: m.hotspot, focus: m.focus, focusShare: m.focusShare });
         }
         frameIndex++;
         filled = 0;
@@ -123,7 +124,10 @@ export function scoreAttention(report) {
   const { complexity, repetition } = measured ? evaluateComplexityRepetition(report) : { complexity: null, repetition: null };
   const focus = evaluateFocusQuality(report);
   if (focus.meanFq === null) focus.status = 'unmeasured';
-  return { rhythmScore, complexity, repetition, focus };
+  const dynamics = evaluateFocusDynamics(report);
+  const focusDynamics = Object.values(dynamics.details).some((metric) => metric.score !== null)
+    ? dynamics : { status: 'unmeasured', dfs: null };
+  return { rhythmScore, complexity, repetition, focus, focusDynamics };
 }
 
 /** Score a rendered video or an existing ai-anim attention.json report. */

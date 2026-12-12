@@ -28,12 +28,14 @@ export async function run() {
     assert.equal(scored.rhythmScore.waves.length, 1);
     assert.equal(scored.focus.status, 'observed');
     assert.ok(Math.abs(scored.focus.meanFq - 0.825) < 1e-9);
+    assert.ok(Number.isFinite(scored.focusDynamics.dfs));
     assert.ok(scored.complexity.score > 0 && scored.repetition.score > 0);
   }
   const missing = scoreAttention({ duration: 8, events: [], samples: [] });
   assert.equal(missing.rhythmScore.status, 'unmeasured');
   assert.equal(missing.complexity, null);
   assert.equal(missing.focus.status, 'unmeasured');
+  assert.equal(missing.focusDynamics.status, 'unmeasured');
 
   const pixels = Buffer.alloc(32 * 18 * 4, 255);
   const frame = reduceAttentionFrame(pixels, 32, 18);
