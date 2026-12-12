@@ -9,6 +9,7 @@ import { runRhythmProbeAsync } from './lib/rhythm-probe.mjs';
 import { verifyFactsAgainstFiles } from './lib/facts-probe.mjs';
 import { runCaptionsProbeAsync } from './lib/captions-probe.mjs';
 import { loadExternalReport } from './lib/external-reports.mjs';
+import { runAttentionScore } from './lib/score.mjs';
 import { getBlindReviewStatus, prepareBlindReview, readBlindArtifactImages, verifyBlindReview } from './lib/blind-review.mjs';
 import { getPromptResult, PROMPTS } from './lib/prompts.mjs';
 
@@ -18,6 +19,19 @@ export const PROTOCOL_VERSION = '2024-11-05';
 export const SERVER_INFO = { name: 'video-qa-mcp', version: PKG_VERSION };
 
 export const TOOLS = [
+  {
+    name: 'qa_score',
+    description: 'Compute ai-anim attention rhythm, focus, complexity, and repetition scores from a rendered video or an attention.json report.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['input_path'],
+      properties: {
+        input_path: { type: 'string', description: 'Rendered video or sampled attention JSON.' },
+        events_path: { type: 'string', description: 'Optional rhythm.json to supply the role timeline.' },
+        profile: { type: 'string', enum: ['bit', 'aigen'] },
+        strict: { type: 'boolean', default: false },
+      },
+    },
+  },
   {
     name: 'qa_video',
     description: 'Run deterministic FFmpeg video QA: decode, black/freeze, event density, 1/3 motion concurrency, uniform drift, loudness, and expectation checks (omitted specs report NOT_CHECKED).',
@@ -223,6 +237,8 @@ export async function runQaVideo(args) {
 
 export async function dispatchToolCall(name, args = {}) {
   switch (name) {
+    case 'qa_score':
+      return await runAttentionScore(args);
     case 'qa_video':
       return await runQaVideo(args);
     case 'qa_rhythm': {

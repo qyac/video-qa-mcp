@@ -20,6 +20,8 @@ const CLI_OPTIONS = {
   'safe-zone': { type: 'string' },
   platform: { type: 'string' },
   'external-report': { type: 'string' },
+  events: { type: 'string' },
+  profile: { type: 'string' },
   waivers: { type: 'string' },
   cuts: { type: 'string' },
   timeline: { type: 'string' },
@@ -67,6 +69,8 @@ Usage:
     [--external-report <check.json>] [--loop] [--waivers <path>] [--strict] [--json]
   video-qa-mcp rhythm <media>           Check cut-to-beat alignment
     [--cuts 1.0,2.5,4.0] [--timeline <path>] [--bpm 120] [--tol 35] [--waivers <path>] [--strict] [--json]
+  video-qa-mcp score <video|attention.json>
+    [--events <rhythm.json>] [--profile bit|aigen] [--strict] [--json]
   video-qa-mcp facts <FACTS.md> <files...>
                                         Verify numeric claims against facts file [--waivers <path>] [--strict] [--json]
   video-qa-mcp captions <media> <captions>
@@ -203,6 +207,21 @@ export async function runCli(argv) {
         for (const f of res.findings) console.log(`  [${f.tier}:${f.code}${f.waived ? ':waived' : ''}] ${f.message}`);
       }
       return res.ok ? 0 : 1;
+    }
+
+    if (cmd === 'score') {
+      const input = positionals[0];
+      if (!input) { console.error('Missing <video|attention.json>'); return 2; }
+      const result = await dispatchToolCall('qa_score', {
+        input_path: input, events_path: values.events, profile: values.profile, strict,
+      });
+      if (asJson) console.log(JSON.stringify(result, null, 2));
+      else {
+        const { rhythmScore, complexity, repetition, focus } = result;
+        const rhythm = 'score' in rhythmScore ? `${rhythmScore.score}/100` : (rhythmScore.reason ?? '—');
+        console.log(`Attention ${rhythmScore.status}: ${rhythm} · complexity ${complexity?.score ?? '—'} · repetition ${repetition?.score ?? '—'} · focus ${focus.meanFq?.toFixed(2) ?? '—'}`);
+      }
+      return result.ok ? 0 : 1;
     }
 
     if (cmd === 'gate') {

@@ -83,10 +83,22 @@ MCP 的 `qa_video` 也可用 `external_report_path` 传入该报告。统一门�
 
 ---
 
-## 5 个 MCP 工具
+## 独立评分
+
+评分器可以直接读 MP4，也可以重算 `ai-anim` 的 `attention.json`。两条路径都用原有的 `bit` / `aigen` 注意力节奏、焦点质量、复杂度与重复度公式。
+
+```sh
+node bin/video-qa-mcp.mjs score render.mp4 --events rhythm.json --profile bit --json
+node bin/video-qa-mcp.mjs score attention.json --strict --json
+```
+
+视频输入用 FFmpeg 抽样，运动信号回看 0.15 秒。`rhythm.json` 提供 `pressure`、`hold`、`release`、`residue` 时间段，段中还可声明归一化的 `focus` 框。缺少完整节奏表时，注意力节奏记为未评。缺少可测主体框时，焦点质量也记为未评。`--strict` 沿用原先的注意力验收口径，要求开头、释放波和拟合分同时达线。复杂度与重复度是读数，注意力分是画面显著性的代理指标。
+
+## 6 个 MCP 工具
 
 | 工具 | 核心功能 | 主要输出 |
 |---|---|---|
+| `qa_score` | 对视频或注意力采样 JSON 运行独立评分 | `{ ok, rhythmScore, focus, complexity, repetition }` |
 | `qa_video` | 单次 `ffmpeg` 解码体检、黑场/静帧、事件密度、1/3 并发面积、匀速漂移 CV、EBU R128 响度、可选 `safe_zone` 平台安全区遮挡检测与期望规格核对（未传标 `NOT_CHECKED`） | `{ ok, tiers: { floor, reflex, finish }, specs, motion, safeZone, findings }` |
 | `qa_rhythm` | 低频起音节拍网格 + 最小二乘精修；未传 `cuts` 且有视频流时通过 `scdet` 自动提取硬切点 | `{ ok, status, bpm, medianOffsetMs, onBeatRatio, worstCuts }` |
 | `qa_captions` | 字幕时间轴合法性、重叠、越界、加权 CPS 语速与 300–3400Hz 语音频带对齐（检出有字无声 / 有声无字） | `{ ok, cue_count, max_weighted_cps, silent_cues, unsubtitled_spans, findings }` |
