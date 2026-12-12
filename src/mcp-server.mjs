@@ -37,7 +37,7 @@ export const TOOLS = [
         min_motion_cv: { type: 'number', minimum: 0, default: 0.3 },
         safe_zone: { type: 'string', enum: ['none', 'auto', 'portrait', 'landscape'], default: 'none' },
         platform: { type: 'string', enum: ['none', 'tiktok', 'reels', 'shorts', 'youtube', 'bilibili'], default: 'none' },
-        external_report_path: { type: 'string' },
+        external_report_path: { type: 'string', description: 'JSON report from ai-anim, raea, or HyperFrames.' },
         waivers_path: { type: 'string' },
         strict: { type: 'boolean', default: false },
       },
@@ -212,7 +212,10 @@ export async function runQaVideo(args) {
     motion: motion.metrics,
     safeZone,
     loop,
-    ...(externalReport ? { externalReport: { engine: externalReport.engine, path: externalReport.path, ok: externalReport.ok, summary: externalReport.summary } } : {}),
+    ...(externalReport ? { externalReport: {
+      engine: externalReport.engine, path: externalReport.path, ok: externalReport.ok, summary: externalReport.summary,
+      ...('source' in externalReport ? { source: externalReport.source } : {}),
+    } } : {}),
     tiers,
     findings,
   };

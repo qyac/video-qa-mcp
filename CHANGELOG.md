@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Import ai-anim engine checks through `--external-report` and MCP `external_report_path`, including source verdicts, rule tiers, audited waivers, and skipped coverage.
+
 ## 0.3.0
 
 ### Added

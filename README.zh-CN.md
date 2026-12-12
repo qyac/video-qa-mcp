@@ -64,7 +64,18 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge external.
 | **HyperFrames** | `transcribe --json`、SRT/VTT | `.html`/`.htm`、`data-composition-variables` | `index.html` (`data-start`) | `hyperframes check --json` |
 | **`raea`** | `words.json`（秒 / 帧） | `*.render.json`（动态折叠）、`words.json` | `scenes.json` | `raea check -o check.json` |
 | **Manim** | `.ass`/`.ssa`、SRT/VTT | `.py`（`Text`/`Tex`/`voiceover`）、`.ass` | `scdet` 自动提取 / `--cuts` | — |
-| **`ai-anim` / FFmpeg** | `*.narration.json`、Whisper/Deepgram JSON | `*.narration.json`、`.md`、`.srt` | `*.timing.json` / `scdet` | — |
+| **`ai-anim` / FFmpeg** | `*.narration.json`、Whisper/Deepgram JSON | `*.narration.json`、`.md`、`.srt` | `*.timing.json` / `scdet` | `anim check --report` |
+
+### 接入 ai-anim 工程判定
+
+将两个仓库放在同级目录，从 ai-anim 仓库运行：
+
+```sh
+node scripts/anim.mjs check example-config-only --report out/example-config-only/engine-check.json
+node ../video-qa-mcp/bin/video-qa-mcp.mjs gate out/example-config-only/example-config-only.remotion.mp4 --external-report out/example-config-only/engine-check.json --json
+```
+
+MCP 的 `qa_video` 也可用 `external_report_path` 传入该报告。统一门禁对成片做媒体检测，同时合并对应任务的工程判定，保留原有的 Floor、Reflex、Finish 级别及已审计的豁免。源检查失败或中断时合并判定会失败。`--strict` 也会拦截有跳过项、快捷采样或仅选了部分镜头的报告。JSON 中的 `externalReport.source` 会列出渲染器、检查范围和跳过原因。
 
 ### v0.3.0 本地实测记录
 - 四引擎离线夹具（`examples/{remotion,raea,hyperframes,manim}/`）：全部通过 `facts --strict`，0 漏报、0 布局/样式误报。

@@ -115,6 +115,20 @@ export async function run() {
     ]);
     assert.equal(cliGood.status, 0, `goodVideo failed strict check: ${cliGood.stdout}`);
 
+    const aiAnimCheck = path.join(tmp, 'ai-anim-check.json');
+    writeFileSync(aiAnimCheck, JSON.stringify({
+      schema: 'ai-anim.check/v1', status: 'complete', task: 'good', renderer: 'legacy',
+      scope: { quick: false, strict: false, only: null },
+      ok: false, errors: ['Engine rejected frame 12'], skipped: [],
+      findings: [{ code: 'scene.render-error', tier: 'floor', count: 1, detail: 'Engine rejected frame 12', waived: false }],
+    }), 'utf8');
+    const cliIntegrated = runSync([process.execPath, BIN, 'gate', goodVideo, '--external-report', aiAnimCheck, '--json']);
+    assert.equal(cliIntegrated.status, 1, 'ai-anim floor must block the unified gate even without --strict');
+    const integrated = JSON.parse(cliIntegrated.stdout);
+    assert.equal(integrated.tiers.floor.active, 1);
+    assert.equal(integrated.gates.video.externalReport.source.task, 'good');
+    assert.ok(integrated.gates.video.findings.some((f) => f.code === 'ai-anim.scene.render-error' && f.tier === 'floor'));
+
     // 3b. Auto-detected 125 BPM cuts via scdet must pass rhythm --strict
     const cliRhythm125 = runSync([process.execPath, BIN, 'rhythm', '--strict', '--json', beat125Video]);
     assert.equal(cliRhythm125.status, 0, `125 BPM auto-cut rhythm failed: ${cliRhythm125.stdout}`);
@@ -191,6 +205,7 @@ export async function run() {
       { jsonrpc: '2.0', id: 9, method: 'prompts/get', params: { name: 'video-qa-gate', arguments: { video_path: goodVideo, expect_size: '320x180' } } },
       { jsonrpc: '2.0', id: 10, method: 'prompts/get', params: { name: 'blind-review-sop', arguments: { video_path: goodVideo } } },
       { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'qa_video', arguments: { video_path: badVideo, strict: true } } },
+      { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'qa_video', arguments: { video_path: goodVideo, external_report_path: aiAnimCheck } } },
       { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'qa_rhythm', arguments: { media_path: goodVideo, cuts: [0.5, 1.0, 1.5, 2.0] } } },
       { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'qa_facts', arguments: { facts_path: factsPath, target_paths: [srtPath] } } },
       {
@@ -237,7 +252,7 @@ export async function run() {
     ]);
 
     assert.equal(mcp.code, 0, `MCP process failed: ${mcp.stderr}`);
-    assert.equal(mcp.lines.length, 11);
+    assert.equal(mcp.lines.length, 12);
     const byId = (id) => mcp.lines.find((l) => l.id === id);
     assert.ok(byId(1).result.capabilities.prompts, 'initialize must advertise prompts capability');
     assert.equal(byId(2).result.tools.length, 5);
@@ -256,6 +271,10 @@ export async function run() {
 
     const qaRes = JSON.parse(byId(3).result.content[0].text);
     assert.equal(qaRes.ok, false);
+    const importedQa = JSON.parse(byId(12).result.content[0].text);
+    assert.equal(importedQa.ok, false);
+    assert.equal(importedQa.externalReport.engine, 'ai-anim');
+    assert.deepEqual(importedQa.tiers.floor.codes, ['ai-anim.scene.render-error']);
 
     const rhythmRes = JSON.parse(byId(4).result.content[0].text);
     assert.equal(rhythmRes.status, 'OK');

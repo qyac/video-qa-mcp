@@ -290,6 +290,11 @@ export async function runCli(argv) {
         for (const [name, g] of gateEntries) {
           console.log(`  [${name}] ${g.ok ? 'PASS' : 'FAIL'} (floor=${g.tiers?.floor?.active ?? 0}, reflex=${g.tiers?.reflex?.active ?? 0})`);
         }
+        for (const f of videoRes.findings) {
+          if (f.detail?.engine === 'ai-anim' || f.code === 'external.invalid_report') {
+            console.log(`  [${f.tier}:${f.code}${f.waived ? ':waived' : ''}] ${f.message}`);
+          }
+        }
       }
       return ok ? 0 : 1;
     }

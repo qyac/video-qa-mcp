@@ -64,7 +64,18 @@ npx @suan-11/video-qa-mcp waivers .video-qa/waivers.json --add --judge external.
 | **HyperFrames** | `transcribe --json`, SRT/VTT | `.html`/`.htm`, `data-composition-variables` | `index.html` (`data-start`) | `hyperframes check --json` |
 | **`raea`** | `words.json` (sec & frames) | `*.render.json` (run-folded), `words.json` | `scenes.json` | `raea check -o check.json` |
 | **Manim** | `.ass`/`.ssa`, `.srt`/`.vtt` | `.py` (`Text`/`Tex`/`voiceover`), `.ass` | `scdet` auto-detect / `--cuts` | — |
-| **`ai-anim` / FFmpeg** | `*.narration.json`, Whisper/Deepgram JSON | `*.narration.json`, `.md`, `.srt` | `*.timing.json` / `scdet` | — |
+| **`ai-anim` / FFmpeg** | `*.narration.json`, Whisper/Deepgram JSON | `*.narration.json`, `.md`, `.srt` | `*.timing.json` / `scdet` | `anim check --report` |
+
+### Include ai-anim project checks
+
+From the ai-anim checkout, with a sibling checkout of this repository:
+
+```sh
+node scripts/anim.mjs check example-config-only --report out/example-config-only/engine-check.json
+node ../video-qa-mcp/bin/video-qa-mcp.mjs gate out/example-config-only/example-config-only.remotion.mp4 --external-report out/example-config-only/engine-check.json --json
+```
+
+`qa_video` accepts the same file in `external_report_path`. The gate combines the encoded media scan with the check report for the corresponding task. It retains the original `floor`, `reflex` and `finish` decisions and validated waivers. Failed or interrupted source runs block the combined gate. `--strict` also blocks reports with skipped checks, quick samples or selected segments. The JSON response includes the renderer, scope and skipped reasons under `externalReport.source`.
 
 ### Local Validation Notes (v0.3.0)
 - Offline 4-engine examples (`examples/{remotion,raea,hyperframes,manim}/`): all 4 pass `facts --strict` with 0 unverified numbers and 0 false positives on CSS/layout/frame props.
